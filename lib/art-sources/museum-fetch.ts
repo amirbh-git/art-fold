@@ -24,14 +24,13 @@ export async function withMuseumDeadline<T>(
   }
 }
 
-export const fetchMuseum: typeof fetch = async (input, init) => {
+export async function fetchMuseum(
+  input: string | URL,
+  init?: Omit<RequestInit, "signal">,
+): Promise<Response> {
   const deadline = museumRequestSignal.getStore();
   if (!deadline) return fetch(input, init);
 
   deadline.throwIfAborted();
-  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-  return fetch(input, {
-    ...init,
-    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-  });
-};
+  return fetch(input, { ...init, signal: deadline });
+}
