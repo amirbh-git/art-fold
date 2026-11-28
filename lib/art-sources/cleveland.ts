@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -71,7 +72,7 @@ function artistFromClevelandArtwork(o: CmaArtwork): string {
 export async function fetchClevelandArtwork(
   id: string,
 ): Promise<WallSlotPayload | null> {
-  const res = await fetch(`${CMA_BASE}/${encodeURIComponent(id)}`, {
+  const res = await fetchMuseum(`${CMA_BASE}/${encodeURIComponent(id)}`, {
     next: { revalidate: 3600 },
   });
   if (!res.ok) return null;
@@ -114,7 +115,7 @@ export async function collectClevelandObjectIdsForPool(
     probe.set("q", q);
     probe.set("has_image", "1");
     probe.set("limit", "1");
-    const probeRes = await fetch(`${CMA_BASE}/?${probe}`, {
+    const probeRes = await fetchMuseum(`${CMA_BASE}/?${probe}`, {
       cache: "no-store",
     });
     if (!probeRes.ok) continue;
@@ -128,7 +129,7 @@ export async function collectClevelandObjectIdsForPool(
       params.set("has_image", "1");
       params.set("limit", String(limit));
       params.set("skip", String(skip));
-      const res = await fetch(`${CMA_BASE}/?${params}`, { cache: "no-store" });
+      const res = await fetchMuseum(`${CMA_BASE}/?${params}`, { cache: "no-store" });
       await sleep(50);
       if (!res.ok) break;
       const json = (await res.json()) as CmaListResponse;
@@ -167,7 +168,7 @@ export async function collectClevelandObjectIdsForPopularPool(
     probe.set("q", q);
     probe.set("has_image", "1");
     probe.set("limit", "1");
-    const probeRes = await fetch(`${CMA_BASE}/?${probe}`, {
+    const probeRes = await fetchMuseum(`${CMA_BASE}/?${probe}`, {
       cache: "no-store",
     });
     if (!probeRes.ok) {
@@ -184,7 +185,7 @@ export async function collectClevelandObjectIdsForPopularPool(
       params.set("has_image", "1");
       params.set("limit", String(limit));
       params.set("skip", String(skip));
-      const res = await fetch(`${CMA_BASE}/?${params}`, { cache: "no-store" });
+      const res = await fetchMuseum(`${CMA_BASE}/?${params}`, { cache: "no-store" });
       await sleep(50);
       if (!res.ok) break;
       const json = (await res.json()) as CmaListResponse;
@@ -214,7 +215,7 @@ async function clevelandSearchIds(q: string): Promise<number[]> {
   params.set("limit", "80");
   /** Skip into the result list so the same query does not always return the same page of IDs. */
   params.set("skip", String(Math.floor(Math.random() * 400)));
-  const res = await fetch(`${CMA_BASE}/?${params}`, { cache: "no-store" });
+  const res = await fetchMuseum(`${CMA_BASE}/?${params}`, { cache: "no-store" });
   if (!res.ok) return [];
   const json = (await res.json()) as CmaListResponse;
   const rows = json.data ?? [];

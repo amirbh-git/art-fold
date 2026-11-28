@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync, writeSync } from "node:fs";
+import { fetchMuseum } from "./museum-fetch";
 import { dirname, isAbsolute, resolve as resolvePath } from "node:path";
 
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
@@ -273,7 +274,7 @@ async function metSearchObjectIdsOnce(
   query: MetSearchQuery,
 ): Promise<number[] | null> {
   const params = buildMetSearchParams(query);
-  const res = await fetch(`${MET_BASE}/search?${params}`, {
+  const res = await fetchMuseum(`${MET_BASE}/search?${params}`, {
     cache: "no-store",
     headers: metCollectionApiHeaders(),
   });
@@ -392,7 +393,7 @@ async function fetchMetObjectDetailForPool(
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let res: Response;
     try {
-      res = await fetch(url, { cache: "no-store", headers });
+      res = await fetchMuseum(url, { cache: "no-store", headers });
     } catch {
       await sleep(1_000 + attempt * 800);
       continue;
@@ -612,7 +613,7 @@ export async function enrichMetPoolRowsForObjectIds(
 export async function fetchMetObject(
   objectId: string,
 ): Promise<WallSlotPayload | null> {
-  const res = await fetch(
+  const res = await fetchMuseum(
     `${MET_BASE}/objects/${encodeURIComponent(objectId)}`,
     {
       next: { revalidate: 3600 },

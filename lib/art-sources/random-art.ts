@@ -12,8 +12,12 @@ import { getRandomWhitneySlots } from "./whitney";
 import { getRandomNmaSlots } from "./nma";
 import { getRandomCooperSlots } from "./cooper";
 import { getRandomPopularSlots } from "./popular";
+import { withMuseumDeadline } from "./museum-fetch";
 import type { ArtSourceId, WallSlotPayload } from "./types";
 import { slotCompositeKey } from "./types";
+
+const MUSEUM_TIMEOUT_MS = 5_000;
+const DECK_TIMEOUT_MS = 10_000;
 
 /** Continue the same museum round-robin across requests (see `/api/exhibits/cards`). */
 export type RandomArtDeckSession = {
@@ -116,34 +120,6 @@ async function slotsFromSource(
 }
 
 /**
- * Tries other sources in order when the preferred one cannot produce a card (pool/API).
- */
-async function tryFillOneSlot(
-  exclude: Set<string>,
-  order: ArtSourceId[],
-  startIdx: number,
-): Promise<WallSlotPayload | null> {
-  for (let step = 0; step < order.length; step++) {
-    const src = order[(startIdx + step) % order.length]!;
-    const batch = await slotsFromSource(src, exclude, 1);
-    if (batch.length > 0) return batch[0]!;
-  }
-  return null;
-}
-
-/** Up to 20 attempts against one source; used so each round-robin chunk can run primaries in parallel. */
-async function fillPrimarySlot(
-  src: ArtSourceId,
-  exclude: Set<string>,
-): Promise<WallSlotPayload | null> {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const batch = await slotsFromSource(src, exclude, 1);
-    if (batch.length > 0) return batch[0]!;
-  }
-  return null;
-}
-
-/**
  * Fetches random artwork cards in a round-robin through `sourceOrder`. When `popular` is in
  * {@link availableSources}, it is **always first**; the remaining sources are a fresh random
  * permutation. When `session` is provided, that order (same rules) and `startIndex` continue
@@ -187,6 +163,27 @@ export async function getRandomArtSlots(
 
   const n = order.length;
   const out: WallSlotPayload[] = [];
+  const unavailable = new Set<ArtSourceId>();
+  const deadline = performance.now() + DECK_TIMEOUT_MS;
+  let upstreamFailed = false;
+
+  async function loadCard(source: ArtSourceId, excluded: Set<string>) {
+    const timeoutMs = Math.min(MUSEUM_TIMEOUT_MS, deadline - performance.now());
+    if (unavailable.has(source) || timeoutMs <= 0) return null;
+
+    try {
+      const [card] = await withMuseumDeadline(timeoutMs, () =>
+        slotsFromSource(source, excluded, 1),
+      );
+      if (card && !excluded.has(slotCompositeKey(card))) return card;
+    } catch {
+      // Other collections can still fill the deck when an upstream request fails.
+      upstreamFailed = true;
+      console.warn(`Artwork request failed for museum source ${source}.`);
+    }
+    unavailable.add(source);
+    return null;
+  }
 
   /**
    * Process in chunks of at most `n` slots. Within a chunk, each museum appears at most once
@@ -194,40 +191,44 @@ export async function getRandomArtSlots(
    * snapshot. Fallbacks run sequentially so `exclude` stays consistent.
    */
   let idx = 0;
-  while (idx < count) {
+  while (idx < count && unavailable.size < n && performance.now() < deadline) {
     const chunkLen = Math.min(n, count - idx);
     const chunkIndices = Array.from({ length: chunkLen }, (_, j) => idx + j);
 
     const primaryResults = await Promise.all(
       chunkIndices.map((i) =>
-        fillPrimarySlot(order[(startIndex + i) % n]!, exclude),
+        loadCard(order[(startIndex + i) % n]!, exclude),
       ),
     );
+    const fallbackExclude = new Set(exclude);
+    for (const card of primaryResults) {
+      if (card) fallbackExclude.add(slotCompositeKey(card));
+    }
 
     for (let j = 0; j < chunkLen; j++) {
       const i = idx + j;
       let card: WallSlotPayload | null = primaryResults[j] ?? null;
-      if (!card) {
-        card = await tryFillOneSlot(exclude, order, (startIndex + i) % n);
+      for (let offset = 1; !card && offset < n; offset++) {
+        card = await loadCard(order[(startIndex + i + offset) % n]!, fallbackExclude);
       }
-      if (!card) {
-        return {
-          slots: out,
-          sourceOrder: order,
-          nextStartIndex: n ? (startIndex + out.length) % n : 0,
-        };
-      }
+      if (!card) continue;
 
-      exclude.add(slotCompositeKey(card));
+      const key = slotCompositeKey(card);
+      exclude.add(key);
+      fallbackExclude.add(key);
       out.push(card);
     }
 
     idx += chunkLen;
   }
 
+  if (out.length === 0 && upstreamFailed) {
+    throw new Error("No museum source returned artwork.");
+  }
+
   return {
     slots: out,
     sourceOrder: order,
-    nextStartIndex: n ? (startIndex + out.length) % n : 0,
+    nextStartIndex: (startIndex + out.length) % n,
   };
 }

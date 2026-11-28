@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -32,7 +33,7 @@ function lodNumericIdFromObjectUrl(objectUrl: string): string | null {
 async function fetchLinkedJsonLd(
   url: string,
 ): Promise<Record<string, unknown> | null> {
-  const res = await fetch(url, {
+  const res = await fetchMuseum(url, {
     headers: { Accept: "application/ld+json" },
     next: { revalidate: 3600 },
   });
@@ -391,7 +392,7 @@ export async function collectRijksObjectIdsForPool(
   let pages = 0;
 
   while (url && pages < maxPages) {
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await fetchMuseum(url, { cache: "no-store" });
     if (!res.ok) break;
     const json = (await res.json()) as SearchPage;
     for (const id of orderedItemIds(json)) all.add(id);
@@ -418,7 +419,7 @@ export async function collectRijksObjectIdsForPopularPool(
       `${SEARCH_BASE}?imageAvailable=true&description=${encodeURIComponent(description)}`;
     let pages = 0;
     while (url && pages < maxPagesPerArtist) {
-      const res = await fetch(url, { cache: "no-store" });
+      const res = await fetchMuseum(url, { cache: "no-store" });
       if (!res.ok) break;
       const json = (await res.json()) as SearchPage;
       for (const id of orderedItemIds(json)) {
@@ -445,7 +446,7 @@ async function rijksSearchIdsForDescription(
 ): Promise<string[]> {
   let url: string | null = `${SEARCH_BASE}?imageAvailable=true&description=${encodeURIComponent(description)}`;
   for (let s = 0; s <= nextSteps && url; s++) {
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await fetchMuseum(url, { cache: "no-store" });
     if (!res.ok) return [];
     const json = (await res.json()) as SearchPage;
     if (s === nextSteps) return orderedItemIds(json);

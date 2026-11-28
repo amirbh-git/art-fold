@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -59,7 +60,7 @@ export async function fetchArticArtwork(
     "department_title",
     "dimensions",
   ].join(",");
-  const res = await fetch(`${AIC_BASE}/artworks/${id}?fields=${fields}`, {
+  const res = await fetchMuseum(`${AIC_BASE}/artworks/${id}?fields=${fields}`, {
     next: { revalidate: 3600 },
   });
   if (!res.ok) return null;
@@ -105,7 +106,7 @@ export async function collectArticObjectIdsForPool(
       params.set("fields", fields);
       params.set("limit", "100");
       params.set("page", String(page));
-      const res = await fetch(`${AIC_BASE}/artworks/search?${params}`, {
+      const res = await fetchMuseum(`${AIC_BASE}/artworks/search?${params}`, {
         cache: "no-store",
       });
       if (!res.ok) break;
@@ -149,7 +150,7 @@ export async function collectArticObjectIdsForPopularPool(
       params.set("fields", fields);
       params.set("limit", "100");
       params.set("page", String(page));
-      const res = await fetch(`${AIC_BASE}/artworks/search?${params}`, {
+      const res = await fetchMuseum(`${AIC_BASE}/artworks/search?${params}`, {
         cache: "no-store",
       });
       if (!res.ok) break;
@@ -180,7 +181,7 @@ async function articSearchIds(q: string): Promise<number[]> {
   params.set("limit", "80");
   /** Widen pool: AIC search supports pagination (large total result sets). */
   params.set("page", String(Math.floor(Math.random() * 40) + 1));
-  const res = await fetch(`${AIC_BASE}/artworks/search?${params}`, {
+  const res = await fetchMuseum(`${AIC_BASE}/artworks/search?${params}`, {
     cache: "no-store",
   });
   if (!res.ok) return [];

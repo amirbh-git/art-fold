@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -189,7 +190,7 @@ async function esSearch<T>(
   body: Record<string, unknown>,
   init?: RequestInit & { next?: { revalidate?: number } },
 ): Promise<EsSearchResponse<T>> {
-  const res = await fetch(ES_BASE, {
+  const res = await fetchMuseum(ES_BASE, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

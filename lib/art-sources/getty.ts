@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -77,7 +78,7 @@ SELECT (COUNT(DISTINCT ?s) AS ?c) WHERE {
  * Getty rejects long queries on GET (400); batched artist VALUES must use POST.
  */
 async function sparqlJson(query: string): Promise<SparqlJson> {
-  const res = await fetch(SPARQL_URL, {
+  const res = await fetchMuseum(SPARQL_URL, {
     method: "POST",
     headers: {
       Accept: "application/sparql-results+json",
@@ -333,7 +334,7 @@ export async function fetchGettyArtwork(
   objectId: string,
 ): Promise<WallSlotPayload | null> {
   if (!UUID_RE.test(objectId)) return null;
-  const res = await fetch(`${OBJECT_JSON}/${encodeURIComponent(objectId)}`, {
+  const res = await fetchMuseum(`${OBJECT_JSON}/${encodeURIComponent(objectId)}`, {
     headers: { Accept: "application/json" },
     next: { revalidate: 3600 },
   });

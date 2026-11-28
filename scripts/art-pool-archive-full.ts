@@ -13,17 +13,15 @@ import { PrismaClient } from "@prisma/client";
 const prisma = new PrismaClient();
 
 async function main() {
-  const n = await prisma.artPoolEntry.count();
-  console.log(`Copying ${n.toLocaleString()} rows from ArtPoolEntry → ArtPoolArchive…`);
-
-  await prisma.$executeRawUnsafe(`TRUNCATE "ArtPoolArchive"`);
-
-  await prisma.$executeRaw`
-    INSERT INTO "ArtPoolArchive" ("id", "source", "objectId", "poolArtist", "createdAt")
-    SELECT "id", "source", "objectId", "poolArtist", "createdAt" FROM "ArtPoolEntry"
-  `;
-
-  const archived = await prisma.artPoolArchive.count();
+  const archived = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`TRUNCATE TABLE "ArtPoolArchive"`;
+    const copied = await tx.$executeRaw`
+      INSERT INTO "ArtPoolArchive" ("id", "source", "objectId", "poolArtist", "metadata", "createdAt")
+      SELECT "id", "source", "objectId", "poolArtist", "metadata", "createdAt" FROM "ArtPoolEntry"
+    `;
+    if (copied === 0) throw new Error("ArtPoolEntry is empty. The archive was preserved.");
+    return copied;
+  }, { timeout: 120_000 });
   console.log(`ArtPoolArchive now has ${archived.toLocaleString()} rows (full snapshot).`);
 }
 
