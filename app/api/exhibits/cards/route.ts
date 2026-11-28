@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { issueArtworkReceipt } from "@/lib/art-sources/artwork-receipt";
 import {
   getRandomArtSlots,
   type RandomArtDeckSession,
@@ -29,7 +30,7 @@ function parseDeckSession(
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const count = Math.min(
-    Math.max(Number(searchParams.get("count")) || 6, 1),
+    Math.max(Math.floor(Number(searchParams.get("count")) || 6), 1),
     MAX_BATCH,
   );
   const excludeRaw = searchParams.get("exclude") ?? "";
@@ -48,7 +49,7 @@ export async function GET(req: Request) {
       session,
     );
     return NextResponse.json(
-      { cards: slots, sourceOrder, nextCursor: nextStartIndex },
+      { cards: slots.map(issueArtworkReceipt), sourceOrder, nextCursor: nextStartIndex },
       {
         headers: {
           "Cache-Control": "no-store, max-age=0",

@@ -31,6 +31,7 @@ model ExhibitSlot {
   artist     String?
   imageUrl   String?
   objectUrl  String?
+  metadata   Json?
   exhibit    Exhibit @relation(fields: [exhibitId], references: [id], onDelete: Cascade)
 
   @@unique([exhibitId, position])

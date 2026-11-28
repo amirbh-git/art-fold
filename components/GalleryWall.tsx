@@ -232,7 +232,7 @@ export function GalleryWall({
         <div className="flex flex-1 flex-col" style={columnStyle}>
           {leftSlots.map(({ slot, index }) => (
             <Tile
-              key={slotCompositeKey(slot)}
+              key={`${index}:${slotCompositeKey(slot)}`}
               slot={slot}
               index={index}
               isLocked={!!lockState[index]}
@@ -247,7 +247,7 @@ export function GalleryWall({
         <div className="flex flex-1 flex-col" style={columnStyle}>
           {rightSlots.map(({ slot, index }) => (
             <Tile
-              key={slotCompositeKey(slot)}
+              key={`${index}:${slotCompositeKey(slot)}`}
               slot={slot}
               index={index}
               isLocked={!!lockState[index]}

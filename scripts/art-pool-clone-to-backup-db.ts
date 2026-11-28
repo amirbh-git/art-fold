@@ -1,71 +1,70 @@
-/**
- * Copies all ArtPoolEntry rows to a second PostgreSQL database (full backup “elsewhere”).
- * Set ART_POOL_BACKUP_DATABASE_URL to a Postgres URL whose schema matches (run migrate deploy there first).
- *
- * Usage: ART_POOL_BACKUP_DATABASE_URL="postgresql://..." npm run art-pool:clone-to-backup-db
- */
-
+/** Copy ArtPoolEntry to a migrated database or schema specified by ART_POOL_BACKUP_DATABASE_URL. */
+import { randomUUID } from "node:crypto";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { config as loadEnv } from "dotenv";
+import { poolTransaction } from "./art-pool-write";
+
 loadEnv();
 loadEnv({ path: ".env.local" });
 
-import { PrismaClient } from "@prisma/client";
-
 const BATCH = 3_000;
 
-async function main() {
-  const backupUrl = process.env.ART_POOL_BACKUP_DATABASE_URL?.trim();
-  if (!backupUrl) {
-    console.error(
-      "Set ART_POOL_BACKUP_DATABASE_URL to a PostgreSQL connection string (second database).",
-    );
-    process.exitCode = 1;
-    return;
-  }
+async function lockIdentity(tx: Prisma.TransactionClient, nonce: string) {
+  // Advisory locks share a namespace across connections to the same database,
+  // even if their URLs use different endpoints. Include the schema in the key.
+  const [result] = await tx.$queryRaw<Array<{ acquired: boolean }>>`
+    SELECT pg_try_advisory_xact_lock(hashtextextended(${nonce} || current_schema(), 0)) AS acquired
+  `;
+  return result?.acquired === true;
+}
 
-  const mainClient = new PrismaClient();
-  const backupClient = new PrismaClient({
-    datasources: { db: { url: backupUrl } },
-  });
+async function main() {
+  const url = process.env.ART_POOL_BACKUP_DATABASE_URL?.trim();
+  if (!url) throw new Error("Set ART_POOL_BACKUP_DATABASE_URL to a migrated backup database.");
+
+  const source = new PrismaClient();
+  const backup = new PrismaClient({ datasources: { db: { url } } });
+  const nonce = randomUUID();
 
   try {
-    const total = await mainClient.artPoolEntry.count();
-    console.log(`Source (DATABASE_URL): ${total.toLocaleString()} rows in ArtPoolEntry.`);
+    const copied = await source.$transaction(async (from) => {
+      if (!await lockIdentity(from, nonce)) throw new Error("Could not lock the source identity.");
+      if (await from.artPoolEntry.count() === 0) {
+        throw new Error("The source artwork pool is empty. The backup was preserved.");
+      }
 
-    await backupClient.$executeRawUnsafe(`TRUNCATE "ArtPoolEntry"`);
+      return backup.$transaction(async (to) => {
+        if (!await lockIdentity(to, nonce)) {
+          throw new Error("Source and backup resolve to the same database and schema.");
+        }
 
-    let offset = 0;
-    let copied = 0;
-    while (offset < total) {
-      const rows = await mainClient.artPoolEntry.findMany({
-        skip: offset,
-        take: BATCH,
-        orderBy: { id: "asc" },
-      });
-      if (rows.length === 0) break;
-      await backupClient.artPoolEntry.createMany({
-        data: rows.map((r) => ({
-          id: r.id,
-          source: r.source,
-          objectId: r.objectId,
-          poolArtist: r.poolArtist,
-          createdAt: r.createdAt,
-        })),
-      });
-      copied += rows.length;
-      offset += BATCH;
-      console.log(`  copied ${copied.toLocaleString()} / ${total.toLocaleString()}`);
-    }
-
-    const n = await backupClient.artPoolEntry.count();
-    console.log(`Backup DB ArtPoolEntry row count: ${n.toLocaleString()}`);
+        await to.$executeRaw`LOCK TABLE "ArtPoolEntry" IN SHARE ROW EXCLUSIVE MODE`;
+        await to.artPoolEntry.deleteMany();
+        let cursor: string | undefined;
+        let total = 0;
+        for (;;) {
+          const rows = await from.artPoolEntry.findMany({
+            where: cursor ? { id: { gt: cursor } } : undefined,
+            orderBy: { id: "asc" },
+            take: BATCH,
+          });
+          if (rows.length === 0) break;
+          await to.artPoolEntry.createMany({
+            data: rows.map((row) => ({ ...row, metadata: row.metadata ?? Prisma.DbNull })),
+          });
+          total += rows.length;
+          cursor = rows.at(-1)!.id;
+        }
+        return total;
+      }, poolTransaction);
+    }, { ...poolTransaction, isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    console.log(`Backup committed with ${copied.toLocaleString()} artwork rows.`);
   } finally {
-    await mainClient.$disconnect();
-    await backupClient.$disconnect();
+    await Promise.all([source.$disconnect(), backup.$disconnect()]);
   }
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((error) => {
+  console.error(error);
   process.exitCode = 1;
 });

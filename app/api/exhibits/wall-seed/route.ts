@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { issueArtworkReceipt } from "@/lib/art-sources/artwork-receipt";
 import { getRandomArtSlots } from "@/lib/art-sources/random-art";
 import { SLOT_COUNT } from "@/lib/wall-layout";
 
@@ -13,7 +14,7 @@ export async function GET() {
         { status: 502 },
       );
     }
-    return NextResponse.json({ slots });
+    return NextResponse.json({ slots: slots.map(issueArtworkReceipt) });
   } catch (e) {
     console.error(e);
     return NextResponse.json(

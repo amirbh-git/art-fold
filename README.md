@@ -11,7 +11,7 @@ The npm package name is **`art-fold`**; your local clone folder can be named how
 - [Next.js](https://nextjs.org/) 15 (App Router), React 19, TypeScript
 - [Prisma](https://www.prisma.io/) + PostgreSQL
 - [Tailwind CSS](https://tailwindcss.com/)
-- [Vercel](https://vercel.com/) for hosting; [`vercel.json`](vercel.json) sets the production `buildCommand` to `npm run build` (which runs `prisma generate` then `next build`)
+- [Vercel](https://vercel.com/) for hosting; [`vercel.json`](vercel.json) uses `npm run build:vercel` (which applies production migrations before the app build)
 
 ## Repository layout
 
@@ -26,7 +26,7 @@ scripts/       CLI tools for the art pool (see scripts/README.md)
 
 ## Quick start
 
-Prerequisites: **Node.js 20+** and **PostgreSQL** (hosted, e.g. [Neon](https://neon.tech), or local via Docker below).
+Prerequisites: **Node.js 20.9+** and **PostgreSQL** (hosted, e.g. [Neon](https://neon.tech), or local via Docker below).
 
 ```bash
 cd /path/to/your-clone
@@ -63,13 +63,11 @@ Set `HARVARD_ART_API_KEY` in the environment if you want Harvard included in tha
 ## Deploy (Vercel)
 
 1. Import this repo in Vercel and set **Environment variables** (at minimum `DATABASE_URL`, and `NEXT_PUBLIC_APP_URL` to your live URL once you know it).
-2. **Schema migrations** are not run automatically by `vercel.json` today. Apply them to the **same** database Vercel uses, for example from your machine with production credentials:
+2. **Schema migrations** run as part of the production Vercel build. Configure `DATABASE_URL` for the intended production database with permissions to apply migrations. A migration or production sitemap query failure stops the build before release. Preview builds leave the database schema alone. Apply pending migrations to a separate preview database if the preview needs them:
 
    ```bash
-   DATABASE_URL="postgresql://…production…" npx prisma migrate deploy
+   DATABASE_URL="postgresql://…preview…" npx prisma migrate deploy
    ```
-
-   (Or wire a build step / migration workflow you prefer; the app expects an up-to-date schema.)
 
 3. After the first deploy, set `NEXT_PUBLIC_APP_URL` to the deployed URL (including `https://`) and redeploy so share previews use the correct domain.
 

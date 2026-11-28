@@ -14,7 +14,8 @@ import { getRandomCooperSlots } from "./cooper";
 import { getRandomPopularSlots } from "./popular";
 import { withMuseumDeadline } from "./museum-fetch";
 import type { ArtSourceId, WallSlotPayload } from "./types";
-import { slotCompositeKey } from "./types";
+import { normalizeArtworkKey, slotCompositeKey, parseMuseumObjectKey } from "./types";
+import { sanitizeArtworkUrls } from "./artwork-urls";
 
 const MUSEUM_TIMEOUT_MS = 5_000;
 const DECK_TIMEOUT_MS = 10_000;
@@ -136,7 +137,7 @@ export async function getRandomArtSlots(
   sourceOrder: ArtSourceId[];
   nextStartIndex: number;
 }> {
-  const exclude = new Set(excludeIds);
+  const exclude = new Set(Array.from(excludeIds, normalizeArtworkKey));
   const allowed = await availableSources();
 
   let order: ArtSourceId[];
@@ -175,7 +176,12 @@ export async function getRandomArtSlots(
       const [card] = await withMuseumDeadline(timeoutMs, () =>
         slotsFromSource(source, excluded, 1),
       );
-      if (card && !excluded.has(slotCompositeKey(card))) return card;
+      if (card && !excluded.has(slotCompositeKey(card))) {
+        const artwork = sanitizeArtworkUrls(card);
+        if (artwork.imageUrl && artwork.objectId.length <= 512 && parseMuseumObjectKey(slotCompositeKey(artwork))) {
+          return artwork;
+        }
+      }
     } catch {
       // Other collections can still fill the deck when an upstream request fails.
       upstreamFailed = true;
@@ -208,6 +214,10 @@ export async function getRandomArtSlots(
     for (let j = 0; j < chunkLen; j++) {
       const i = idx + j;
       let card: WallSlotPayload | null = primaryResults[j] ?? null;
+      if (card && exclude.has(slotCompositeKey(card))) {
+        // The parallel popular and museum picks can refer to the same artwork.
+        card = await loadCard(order[(startIndex + i) % n]!, fallbackExclude);
+      }
       for (let offset = 1; !card && offset < n; offset++) {
         card = await loadCard(order[(startIndex + i + offset) % n]!, fallbackExclude);
       }

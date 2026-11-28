@@ -1,6 +1,7 @@
 import { normalizeArtSourceId } from "@/lib/art-sources/copy";
 import { displayExhibitTitle } from "@/lib/exhibit-display";
-import type { WallSlotPayload } from "@/lib/art-sources/types";
+import { readArtworkMetadata, type WallSlotPayload } from "@/lib/art-sources/types";
+import { sanitizeArtworkUrls } from "@/lib/art-sources/artwork-urls";
 import { SLOT_COUNT } from "@/lib/wall-layout";
 
 type SlotRow = {
@@ -10,6 +11,7 @@ type SlotRow = {
   artist: string | null;
   imageUrl: string | null;
   objectUrl: string | null;
+  metadata?: unknown;
 };
 
 type ExhibitRow = {
@@ -24,6 +26,18 @@ export type ExhibitPreviewPayload = {
   slots: WallSlotPayload[];
 };
 
+export function savedArtwork(slot: SlotRow): WallSlotPayload {
+  return sanitizeArtworkUrls({
+    source: normalizeArtSourceId(slot.source),
+    objectId: slot.objectId,
+    title: slot.title ?? "Untitled",
+    artist: slot.artist ?? "",
+    imageUrl: slot.imageUrl ?? "",
+    objectUrl: slot.objectUrl ?? "",
+    ...readArtworkMetadata(slot.metadata),
+  });
+}
+
 export function exhibitToPreviewPayload(
   e: ExhibitRow,
 ): ExhibitPreviewPayload | null {
@@ -31,14 +45,7 @@ export function exhibitToPreviewPayload(
   return {
     id: e.id,
     displayTitle: displayExhibitTitle(e),
-    slots: e.slots.map((s) => ({
-      source: normalizeArtSourceId(s.source),
-      objectId: s.objectId,
-      title: s.title ?? "Untitled",
-      artist: s.artist ?? "",
-      imageUrl: s.imageUrl ?? "",
-      objectUrl: s.objectUrl ?? "",
-    })),
+    slots: e.slots.map((slot) => savedArtwork({ ...slot, metadata: undefined })),
   };
 }
 
