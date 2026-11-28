@@ -1,8 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import type { WallSlotPayload } from "@/lib/art-sources/types";
-import { isArtSourceId } from "@/lib/art-sources/types";
+import { readArtworkMetadata, slotCompositeKey } from "@/lib/art-sources/types";
+import { verifyArtworkReceipt } from "@/lib/art-sources/artwork-receipt";
 import { SLOT_COUNT } from "@/lib/wall-layout";
 
 function saveErrorMessage(error: unknown): string {
@@ -19,27 +19,11 @@ function saveErrorMessage(error: unknown): string {
   if (error instanceof Prisma.PrismaClientInitializationError) {
     return "Could not open a database connection. Check DATABASE_URL.";
   }
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
   return "Could not save exhibit.";
 }
 
 const THEME_MAX = 280;
 const NAME_MAX = 120;
-
-function isWallSlot(x: unknown): x is WallSlotPayload {
-  if (!x || typeof x !== "object") return false;
-  const o = x as Record<string, unknown>;
-  return (
-    isArtSourceId(o.source) &&
-    typeof o.objectId === "string" &&
-    typeof o.title === "string" &&
-    typeof o.artist === "string" &&
-    typeof o.imageUrl === "string" &&
-    typeof o.objectUrl === "string"
-  );
-}
 
 export async function POST(req: Request) {
   let body: {
@@ -51,6 +35,7 @@ export async function POST(req: Request) {
   };
   try {
     body = (await req.json()) as typeof body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid body");
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
@@ -91,14 +76,18 @@ export async function POST(req: Request) {
     );
   }
 
-  const slots = body.slots as unknown[];
-  if (!slots.every(isWallSlot)) {
-    return NextResponse.json({ error: "Invalid slot payload." }, { status: 400 });
-  }
-
-  const ordered = slots as WallSlotPayload[];
-
   try {
+    const ordered = body.slots.map(verifyArtworkReceipt);
+    if (!ordered.every((slot) => slot !== null)) {
+      return NextResponse.json(
+        { error: "Could not verify one or more artworks. Reload the artwork deck and try again." },
+        { status: 400 },
+      );
+    }
+    if (new Set(ordered.map(slotCompositeKey)).size !== SLOT_COUNT) {
+      return NextResponse.json({ error: "Choose six different artworks." }, { status: 400 });
+    }
+
     const count = await prisma.exhibit.count();
     const exhibitTitle =
       rawExhibitTitle || `Untitled Exhibit #${count + 1}`;
@@ -119,6 +108,7 @@ export async function POST(req: Request) {
             artist: s.artist,
             imageUrl: s.imageUrl,
             objectUrl: s.objectUrl,
+            metadata: readArtworkMetadata(s),
           })),
         },
       },

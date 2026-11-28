@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { issueArtworkReceipt } from "@/lib/art-sources/artwork-receipt";
 import { getRandomArtSlots } from "@/lib/art-sources/random-art";
+import { parseMuseumObjectKey, normalizeArtworkKey } from "@/lib/art-sources/types";
 import { SLOT_COUNT } from "@/lib/wall-layout";
 
 export const dynamic = "force-dynamic";
@@ -15,12 +17,8 @@ function normalizeExcludeIds(raw: string[]): Set<string> {
   for (const x of raw) {
     const s = String(x).trim();
     if (!s) continue;
-    if (
-      /^(met|artic|harvard|cleveland|whitney|rijks|ngl|getty|vam|mplus|nma|cooper):/.test(
-        s,
-      )
-    )
-      out.add(s);
+    const key = normalizeArtworkKey(s);
+    if (parseMuseumObjectKey(key)) out.add(key);
     else out.add(`met:${s}`);
   }
   return out;
@@ -30,6 +28,7 @@ export async function POST(req: Request) {
   let body: Body;
   try {
     body = (await req.json()) as Body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid body");
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
@@ -39,7 +38,7 @@ export async function POST(req: Request) {
     Array.isArray(body.excludeObjectIds) ? body.excludeObjectIds.map(String) : [],
   );
 
-  if (count < 1 || count > SLOT_COUNT) {
+  if (!Number.isInteger(count) || count < 1 || count > SLOT_COUNT) {
     return NextResponse.json(
       { error: `count must be 1–${SLOT_COUNT}` },
       { status: 400 },
@@ -54,7 +53,7 @@ export async function POST(req: Request) {
         { status: 502 },
       );
     }
-    return NextResponse.json({ slots });
+    return NextResponse.json({ slots: slots.map(issueArtworkReceipt) });
   } catch (e) {
     console.error(e);
     return NextResponse.json(

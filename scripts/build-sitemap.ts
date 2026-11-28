@@ -9,7 +9,7 @@
  * Filter for listed exhibits MUST stay in sync with `app/exhibits/page.tsx`
  * so the sitemap matches what users can actually browse.
  *
- * Fail-soft: if the DB is unreachable, log a warning and exit 0 so the
+ * Outside production, if the DB is unreachable, log a warning so the
  * build still ships the previously committed `public/sitemap.xml`.
  */
 
@@ -80,6 +80,10 @@ async function main(): Promise<void> {
       orderBy: { createdAt: "desc" },
     });
   } catch (err) {
+    if (process.env.VERCEL_ENV === "production") {
+      await prisma.$disconnect();
+      throw err;
+    }
     console.warn(
       `[build-sitemap] DB query failed; keeping existing public/sitemap.xml. Reason: ${
         err instanceof Error ? err.message : String(err)
@@ -132,6 +136,10 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
+  if (process.env.VERCEL_ENV === "production") {
+    console.error("[build-sitemap] Production sitemap generation failed.", err);
+    process.exit(1);
+  }
   console.warn(
     `[build-sitemap] unexpected error; keeping existing public/sitemap.xml. Reason: ${
       err instanceof Error ? err.message : String(err)

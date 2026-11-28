@@ -28,7 +28,7 @@ loadEnv({ path: ".env.local" });
 import { PrismaClient } from "@prisma/client";
 import { collectArticObjectIdsForPool } from "@/lib/art-sources/artic";
 import { collectClevelandObjectIdsForPool } from "@/lib/art-sources/cleveland";
-import { collectHarvardObjectIdsForPool } from "@/lib/art-sources/harvard";
+import { collectHarvardObjectIdsForPool, isHarvardConfigured } from "@/lib/art-sources/harvard";
 import {
   collectMetObjectIdsForPool,
   enrichMetPoolRowsForObjectIds,
@@ -47,7 +47,8 @@ import {
   type PopularPoolCollectOptions,
 } from "@/lib/art-sources/collect-popular-pool";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
-import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
+import { collectPoolForReplacement } from "@/lib/art-sources/museum-fetch";
+import { writePoolRows, type PoolRow } from "./art-pool-write";
 
 const prisma = new PrismaClient();
 const BATCH = 2_000;
@@ -85,7 +86,7 @@ function parseOnlySource(): PoolSource | null {
     }
     const eq = a.match(/^--only=(.+)$/);
     const v = eq?.[1]?.trim();
-    if (v && isPoolSource(v)) return v;
+    if (a.startsWith("--only=")) return v && isPoolSource(v) ? v : null;
   }
   return null;
 }
@@ -153,27 +154,34 @@ async function upsertMetPoolArtistRows(rows: ArtPoolIngestRow[]): Promise<number
   return rows.length;
 }
 
-function popularRowsToPoolRows(rows: PopularPoolIngestRow[]): ArtPoolIngestRow[] {
-  return rows.map((r) => ({
-    objectId: r.compositeObjectId,
-    poolArtist: r.poolArtist,
-  }));
-}
+const collectors: Record<PoolSource, () => Promise<ArtPoolIngestRow[]>> = {
+  artic: collectArticObjectIdsForPool,
+  met: collectMetObjectIdsForPool,
+  cleveland: collectClevelandObjectIdsForPool,
+  whitney: collectWhitneyObjectIdsForPool,
+  rijks: collectRijksObjectIdsForPool,
+  harvard: collectHarvardObjectIdsForPool,
+  ngl: collectNglObjectIdsForPool,
+  getty: collectGettyObjectIdsForPool,
+  vam: collectVamObjectIdsForPool,
+  mplus: collectMplusObjectIdsForPool,
+  nma: collectNmaObjectIdsForPool,
+  cooper: collectCooperObjectIdsForPool,
+  popular: async () => (await collectPopularPoolRows(parsePopularPoolCollectCli())).map((row) => ({
+    objectId: row.compositeObjectId,
+    poolArtist: row.poolArtist,
+  })),
+};
 
-async function insertPoolRows(source: string, rows: ArtPoolIngestRow[]): Promise<void> {
-  for (let i = 0; i < rows.length; i += BATCH) {
-    const chunk = rows.slice(i, i + BATCH);
-    const result = await prisma.artPoolEntry.createMany({
-      data: chunk.map((r) => ({
+function* buildBatches(collected: Map<PoolSource, ArtPoolIngestRow[]>): Iterable<PoolRow[]> {
+  for (const [source, rows] of collected) {
+    for (let i = 0; i < rows.length; i += BATCH) {
+      yield rows.slice(i, i + BATCH).map((row) => ({
         source,
-        objectId: r.objectId,
-        poolArtist: r.poolArtist ?? null,
-      })),
-      skipDuplicates: true,
-    });
-    console.log(
-      `  ${source}: inserted ${result.count} (batch ${Math.floor(i / BATCH) + 1})`,
-    );
+        objectId: row.objectId,
+        poolArtist: row.poolArtist ?? null,
+      }));
+    }
   }
 }
 
@@ -188,267 +196,73 @@ async function printCountsBySource(): Promise<void> {
   }
 }
 
-async function buildOneSource(
-  source: PoolSource,
-  options: { append?: boolean } = {},
-): Promise<void> {
-  const append = options.append === true;
-  const metIdFile = source === "met" ? parseMetIdFileArg() : null;
-  const metEnrichOnly =
-    source === "met" && (parseMetEnrichOnly() || Boolean(metIdFile));
-  if (append) {
-    console.log(
-      `Append mode: keeping existing ${source} rows; new IDs merge in.\n`,
-    );
-  } else if (metEnrichOnly) {
-    console.log("Keeping existing met rows (enrich-only mode).\n");
+async function enrichMetPool(metIdFile: string | null) {
+  let ids: number[];
+  if (metIdFile) {
+    const file = resolvePath(process.cwd(), metIdFile);
+    ids = parseMetPoolIdsFromFileContent(readFileSync(file, "utf8"));
+    console.log(`Met IDs from file: ${ids.length.toLocaleString()}`);
   } else {
-    const deleted = await prisma.artPoolEntry.deleteMany({ where: { source } });
-    console.log(`Removed existing ${source} rows: ${deleted.count}\n`);
+    const missingOnly = process.env.MET_POOL_ENRICH_MISSING?.trim() !== "0";
+    const entries = await prisma.artPoolEntry.findMany({
+      where: {
+        source: "met",
+        ...(missingOnly ? { OR: [{ poolArtist: null }, { poolArtist: "" }] } : {}),
+      },
+      select: { objectId: true },
+    });
+    ids = entries
+      .map((entry) => Number.parseInt(entry.objectId, 10))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    console.log(`Met IDs from database: ${ids.length.toLocaleString()}`);
   }
-
-  switch (source) {
-    case "artic": {
-      console.log("Art Institute of Chicago…");
-      const rows = await collectArticObjectIdsForPool();
-      await insertPoolRows("artic", rows);
-      console.log(`  unique AIC IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "met": {
-      if (metEnrichOnly) {
-        console.log("The Metropolitan Museum of Art (enrich poolArtist only)…\n");
-        let ids: number[];
-        if (metIdFile) {
-          const abs = resolvePath(process.cwd(), metIdFile);
-          const raw = readFileSync(abs, "utf8");
-          ids = parseMetPoolIdsFromFileContent(raw);
-          console.log(
-            `  ids from file: ${abs} (${ids.length.toLocaleString()} numeric ids)\n`,
-          );
-        } else {
-          const missingOnly = process.env.MET_POOL_ENRICH_MISSING?.trim() !== "0";
-          const entries = await prisma.artPoolEntry.findMany({
-            where: {
-              source: "met",
-              ...(missingOnly
-                ? { OR: [{ poolArtist: null }, { poolArtist: "" }] }
-                : {}),
-            },
-            select: { objectId: true },
-          });
-          ids = entries
-            .map((e: { objectId: string }) => Number.parseInt(e.objectId, 10))
-            .filter((n: number) => Number.isFinite(n) && n > 0);
-          console.log(
-            `  ids from DB: ${ids.length.toLocaleString()} met rows${missingOnly ? " with missing poolArtist" : " (all)"}\n`,
-          );
-        }
-        if (ids.length === 0) {
-          console.log("  nothing to enrich; exiting met step.\n");
-          break;
-        }
-        const rows = await enrichMetPoolRowsForObjectIds(ids);
-        await upsertMetPoolArtistRows(rows);
-        console.log(`  met enrich-only done: ${rows.length.toLocaleString()} rows upserted\n`);
-        break;
-      }
-      console.log("The Metropolitan Museum of Art…");
-      const rows = await collectMetObjectIdsForPool();
-      await insertPoolRows("met", rows);
-      console.log(`  unique Met IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "cleveland": {
-      console.log("Cleveland Museum of Art…");
-      const rows = await collectClevelandObjectIdsForPool();
-      await insertPoolRows("cleveland", rows);
-      console.log(`  unique Cleveland IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "whitney": {
-      console.log("Whitney Museum of American Art…");
-      const rows = await collectWhitneyObjectIdsForPool();
-      await insertPoolRows("whitney", rows);
-      console.log(`  unique Whitney IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "rijks": {
-      console.log("Rijksmuseum…");
-      const rows = await collectRijksObjectIdsForPool();
-      await insertPoolRows("rijks", rows);
-      console.log(`  unique Rijksmuseum IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "harvard": {
-      console.log("Harvard Art Museums…");
-      const rows = await collectHarvardObjectIdsForPool();
-      if (rows.length === 0) {
-        console.log(
-          "  skipped (set HARVARD_ART_API_KEY to insert Harvard rows)\n",
-        );
-      } else {
-        await insertPoolRows("harvard", rows);
-        console.log(`  unique Harvard IDs collected: ${rows.length}\n`);
-      }
-      break;
-    }
-    case "ngl": {
-      console.log("National Gallery, London…");
-      const rows = await collectNglObjectIdsForPool();
-      await insertPoolRows("ngl", rows);
-      console.log(`  unique National Gallery (London) IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "getty": {
-      console.log("J. Paul Getty Museum…");
-      const rows = await collectGettyObjectIdsForPool();
-      await insertPoolRows("getty", rows);
-      console.log(`  unique Getty IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "vam": {
-      console.log("Victoria and Albert Museum…");
-      const rows = await collectVamObjectIdsForPool();
-      await insertPoolRows("vam", rows);
-      console.log(`  unique V&A IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "mplus": {
-      console.log("M+ Museum…");
-      const rows = await collectMplusObjectIdsForPool();
-      await insertPoolRows("mplus", rows);
-      console.log(`  unique M+ IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "nma": {
-      console.log("National Museum of Australia…");
-      const rows = await collectNmaObjectIdsForPool();
-      await insertPoolRows("nma", rows);
-      console.log(`  unique NMA IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "cooper": {
-      console.log("Cooper Hewitt, Smithsonian Design Museum…");
-      const rows = await collectCooperObjectIdsForPool();
-      await insertPoolRows("cooper", rows);
-      console.log(`  unique Cooper Hewitt IDs collected: ${rows.length}\n`);
-      break;
-    }
-    case "popular": {
-      console.log("Popular artists (cross-museum composite ids + ingest artist)…");
-      const rows = await collectPopularPoolRows(parsePopularPoolCollectCli());
-      await insertPoolRows("popular", popularRowsToPoolRows(rows));
-      console.log(`  unique popular composite keys: ${rows.length}\n`);
-      break;
-    }
-    default:
-      break;
-  }
-
-  await printCountsBySource();
+  if (ids.length === 0) return;
+  const rows = await enrichMetPoolRowsForObjectIds(ids);
+  await upsertMetPoolArtistRows(rows);
 }
 
 async function main() {
   const only = parseOnlySource();
   const append = parseAppend();
-  if (only) {
-    console.log(`Incremental build: ${only} only (other sources unchanged).\n`);
-    await buildOneSource(only, { append });
-    return;
+  if (!only && process.argv.some((arg) => arg === "--only" || arg.startsWith("--only="))) {
+    throw new Error(`--only requires one of: ${POOL_SOURCES.join(", ")}`);
+  }
+  if (!only && append) throw new Error("--append requires --only <source>");
+
+  if (only === "met") {
+    const metIdFile = parseMetIdFileArg();
+    if (parseMetEnrichOnly() || metIdFile) {
+      await enrichMetPool(metIdFile);
+      await printCountsBySource();
+      return;
+    }
+  }
+  if (only === "harvard" && !isHarvardConfigured()) {
+    throw new Error("Set HARVARD_ART_API_KEY to rebuild the Harvard pool.");
   }
 
-  if (append) {
-    console.error("--append requires --only <source>");
-    process.exitCode = 1;
-    return;
+  const collected = new Map<PoolSource, ArtPoolIngestRow[]>();
+  for (const source of only ? [only] : POOL_SOURCES) {
+    if (source === "harvard" && !isHarvardConfigured()) {
+      console.log("Skipping Harvard because HARVARD_ART_API_KEY is unset.");
+      continue;
+    }
+    console.log(`Collecting artwork from ${source}…`);
+    const collect = collectors[source];
+    const rows = await (append ? collect() : collectPoolForReplacement(collect));
+    if (!rows.length) {
+      if (!append) throw new Error(`No artwork collected from ${source}. The existing pool was preserved.`);
+      console.log(`No new artwork collected from ${source}.`);
+      return;
+    }
+    collected.set(source, rows);
+    console.log(`  ${rows.length.toLocaleString()} artwork IDs collected.`);
   }
-
-  if (process.argv.includes("--only")) {
-    console.error(
-      "Usage: --only <artic|met|cleveland|whitney|rijks|harvard|ngl|getty|vam|mplus|nma|cooper|popular> [--append]",
-    );
-    process.exitCode = 1;
-    return;
-  }
-
-  console.log("Deleting existing art pool rows…");
-  const deleted = await prisma.artPoolEntry.deleteMany({});
-  console.log(`  removed ${deleted.count} rows\n`);
-
-  console.log("Art Institute of Chicago…");
-  const articRows = await collectArticObjectIdsForPool();
-  await insertPoolRows("artic", articRows);
-  console.log(`  unique AIC IDs collected: ${articRows.length}\n`);
-
-  console.log("The Metropolitan Museum of Art…");
-  const metRows = await collectMetObjectIdsForPool();
-  await insertPoolRows("met", metRows);
-  console.log(`  unique Met IDs collected: ${metRows.length}\n`);
-
-  console.log("Cleveland Museum of Art…");
-  const cleRows = await collectClevelandObjectIdsForPool();
-  await insertPoolRows("cleveland", cleRows);
-  console.log(`  unique Cleveland IDs collected: ${cleRows.length}\n`);
-
-  console.log("Whitney Museum of American Art…");
-  const whitneyRows = await collectWhitneyObjectIdsForPool();
-  await insertPoolRows("whitney", whitneyRows);
-  console.log(`  unique Whitney IDs collected: ${whitneyRows.length}\n`);
-
-  console.log("Rijksmuseum…");
-  const rijksRows = await collectRijksObjectIdsForPool();
-  await insertPoolRows("rijks", rijksRows);
-  console.log(`  unique Rijksmuseum IDs collected: ${rijksRows.length}\n`);
-
-  console.log("Harvard Art Museums…");
-  const harvRows = await collectHarvardObjectIdsForPool();
-  if (harvRows.length === 0) {
-    console.log(
-      "  skipped (set HARVARD_ART_API_KEY to include Harvard in the pool)\n",
-    );
-  } else {
-    await insertPoolRows("harvard", harvRows);
-    console.log(`  unique Harvard IDs collected: ${harvRows.length}\n`);
-  }
-
-  console.log("National Gallery, London…");
-  const nglRows = await collectNglObjectIdsForPool();
-  await insertPoolRows("ngl", nglRows);
-  console.log(
-    `  unique National Gallery (London) IDs collected: ${nglRows.length}\n`,
-  );
-
-  console.log("J. Paul Getty Museum…");
-  const gettyRows = await collectGettyObjectIdsForPool();
-  await insertPoolRows("getty", gettyRows);
-  console.log(`  unique Getty IDs collected: ${gettyRows.length}\n`);
-
-  console.log("Victoria and Albert Museum…");
-  const vamRows = await collectVamObjectIdsForPool();
-  await insertPoolRows("vam", vamRows);
-  console.log(`  unique V&A IDs collected: ${vamRows.length}\n`);
-
-  console.log("M+ Museum…");
-  const mplusRows = await collectMplusObjectIdsForPool();
-  await insertPoolRows("mplus", mplusRows);
-  console.log(`  unique M+ IDs collected: ${mplusRows.length}\n`);
-
-  console.log("National Museum of Australia…");
-  const nmaRows = await collectNmaObjectIdsForPool();
-  await insertPoolRows("nma", nmaRows);
-  console.log(`  unique NMA IDs collected: ${nmaRows.length}\n`);
-
-  console.log("Cooper Hewitt, Smithsonian Design Museum…");
-  const cooperRows = await collectCooperObjectIdsForPool();
-  await insertPoolRows("cooper", cooperRows);
-  console.log(`  unique Cooper Hewitt IDs collected: ${cooperRows.length}\n`);
-
-  console.log("Popular artists (cross-museum composite ids + ingest artist)…");
-  const popularRows = await collectPopularPoolRows(parsePopularPoolCollectCli());
-  await insertPoolRows("popular", popularRowsToPoolRows(popularRows));
-  console.log(`  unique popular composite keys: ${popularRows.length}\n`);
-
+  const result = await writePoolRows(prisma, buildBatches(collected), {
+    mode: append ? "append" : "rebuild",
+    sources: [...collected.keys()],
+  });
+  console.log(`Pool update committed: ${result.inserted} added, ${result.removed} removed.`);
   await printCountsBySource();
 }
 

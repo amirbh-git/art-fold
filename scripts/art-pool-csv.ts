@@ -19,6 +19,7 @@ export function parseCsvLine(line: string): string[] {
   let i = 0;
   let cur = "";
   let inQuotes = false;
+  let closedQuote = false;
   while (i < line.length) {
     const c = line[i]!;
     if (inQuotes) {
@@ -29,6 +30,7 @@ export function parseCsvLine(line: string): string[] {
           continue;
         }
         inQuotes = false;
+        closedQuote = true;
         i++;
         continue;
       }
@@ -36,6 +38,7 @@ export function parseCsvLine(line: string): string[] {
       i++;
     } else {
       if (c === '"') {
+        if (cur || closedQuote) throw new Error("Unexpected quote.");
         inQuotes = true;
         i++;
         continue;
@@ -43,13 +46,16 @@ export function parseCsvLine(line: string): string[] {
       if (c === ",") {
         out.push(cur);
         cur = "";
+        closedQuote = false;
         i++;
         continue;
       }
+      if (closedQuote) throw new Error("Unexpected character after quoted field.");
       cur += c;
       i++;
     }
   }
+  if (inQuotes) throw new Error("Unclosed quoted field.");
   out.push(cur);
   return out;
 }

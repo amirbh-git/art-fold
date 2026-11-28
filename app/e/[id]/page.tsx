@@ -8,7 +8,7 @@ import { MuseumSourcesContent } from "@/components/info-content/MuseumSourcesCon
 import { PublicExhibitBody } from "@/components/PublicExhibitBody";
 import { displayExhibitTitle } from "@/lib/exhibit-display";
 import { prisma } from "@/lib/prisma";
-import { normalizeArtSourceId } from "@/lib/art-sources/copy";
+import { savedArtwork } from "@/lib/exhibit-preview-payload";
 import { SITE_NAME, absoluteUrl } from "@/lib/site";
 import { exhibitGraphJsonLd } from "@/lib/schema-org";
 import { SLOT_COUNT } from "@/lib/wall-layout";
@@ -23,7 +23,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       slots: { orderBy: { position: "asc" } },
     },
   });
-  if (!exhibit) return { title: "Exhibit not found" };
+  if (!exhibit || exhibit.slots.length !== SLOT_COUNT) {
+    return { title: "Exhibit not found", robots: { index: false, follow: false } };
+  }
 
   const title = displayExhibitTitle(exhibit);
   const desc =
@@ -32,7 +34,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         ? `${exhibit.theme.slice(0, 157)}…`
         : exhibit.theme
       : `An exhibit curated on ${SITE_NAME}.`;
-  const firstImage = exhibit.slots.find((s) => s.imageUrl)?.imageUrl;
+  const firstImage = exhibit.slots.map(savedArtwork).find((s) => s.imageUrl)?.imageUrl;
   const canonical = absoluteUrl(`/e/${id}`);
 
   const ogImage = firstImage
@@ -43,6 +45,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title,
     description: desc,
     alternates: { canonical },
+    robots: { index: exhibit.featureOnHomepage, follow: true },
     openGraph: {
       title,
       description: desc,
@@ -71,14 +74,7 @@ export default async function ExhibitPage({ params }: Props) {
 
   if (!exhibit || exhibit.slots.length !== SLOT_COUNT) notFound();
 
-  const slots = exhibit.slots.map((s) => ({
-    source: normalizeArtSourceId(s.source),
-    objectId: s.objectId,
-    title: s.title ?? "Untitled",
-    artist: s.artist ?? "",
-    imageUrl: s.imageUrl ?? "",
-    objectUrl: s.objectUrl ?? "",
-  }));
+  const slots = exhibit.slots.map(savedArtwork);
 
   const exhibitTitle = displayExhibitTitle(exhibit);
   const curator = exhibit.curatorName.trim() || "Anonymous";
@@ -89,7 +85,7 @@ export default async function ExhibitPage({ params }: Props) {
     exhibitTitle,
     theme: exhibit.theme,
     curatorName: curator,
-    imageUrls: slots.map((s) => s.imageUrl),
+    imageUrls: slots.map((s) => s.imageUrl).filter(Boolean),
   });
 
   return (

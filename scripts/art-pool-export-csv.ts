@@ -17,7 +17,7 @@ import { config as loadEnv } from "dotenv";
 loadEnv();
 loadEnv({ path: ".env.local" });
 
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 
 import { csvEscapeCell } from "./art-pool-csv";
 
@@ -80,7 +80,7 @@ async function main(): Promise<void> {
 
   const ws = createWriteStream(outPath, { encoding: "utf8" });
   ws.setMaxListeners(0);
-  ws.write("source,objectId,poolArtist,createdAt\n");
+  ws.write("source,objectId,poolArtist,createdAt,metadata\n");
 
   let lastId: string | null = null;
   let written = 0;
@@ -91,6 +91,7 @@ async function main(): Promise<void> {
     objectId: string;
     poolArtist: string | null;
     createdAt: Date;
+    metadata: Prisma.JsonValue;
   };
 
   for (;;) {
@@ -107,6 +108,7 @@ async function main(): Promise<void> {
         objectId: true,
         poolArtist: true,
         createdAt: true,
+        metadata: true,
       },
     });
     if (rows.length === 0) break;
@@ -119,6 +121,7 @@ async function main(): Promise<void> {
           csvEscapeCell(r.objectId),
           csvEscapeCell(r.poolArtist ?? ""),
           csvEscapeCell(r.createdAt.toISOString()),
+          csvEscapeCell(r.metadata == null ? null : JSON.stringify(r.metadata)),
         ].join(",") + "\n";
       lastId = r.id;
     }
@@ -141,7 +144,7 @@ async function main(): Promise<void> {
 
   console.log(`Done. Wrote ${written.toLocaleString()} data rows (+ header).`);
   console.log(
-    "Restore later: npm run art-pool:import-csv -- --file <path> --replace",
+    `Restore later: npm run art-pool:import-csv -- --file <path> --replace${onlySource ? ` --only ${onlySource}` : ""}`,
   );
 }
 

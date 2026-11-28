@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ArtSourceId, WallSlotPayload } from "@/lib/art-sources/types";
+import type { ArtSourceId, PublishableArtwork, WallSlotPayload } from "@/lib/art-sources/types";
 import { isArtSourceId, slotCompositeKey } from "@/lib/art-sources/types";
 import { ART_FILTERS_ENABLED } from "@/lib/feature-flags";
 import {
@@ -87,7 +87,7 @@ function parseValidatedSourceOrder(raw: unknown): ArtSourceId[] | undefined {
 }
 
 type FetchCardsResult = {
-  cards: WallSlotPayload[];
+  cards: PublishableArtwork[];
   /** Set when the response is not usable JSON or the route failed (e.g. wrong dev port → HTML 404). */
   error?: string;
   sourceOrder?: ArtSourceId[];
@@ -123,7 +123,7 @@ async function fetchCards(
       };
     }
     const data = (await res.json()) as {
-      cards?: WallSlotPayload[];
+      cards?: PublishableArtwork[];
       error?: string;
       sourceOrder?: unknown;
       nextCursor?: unknown;
@@ -172,9 +172,9 @@ export function CreateWizard({
   recentExhibits = [],
 }: CreateWizardProps) {
   const [step, setStep] = useState<Step>("swipe");
-  const [buffer, setBuffer] = useState<WallSlotPayload[]>([]);
-  const [currentCard, setCurrentCard] = useState<WallSlotPayload | null>(null);
-  const [curated, setCurated] = useState<WallSlotPayload[]>([]);
+  const [buffer, setBuffer] = useState<PublishableArtwork[]>([]);
+  const [currentCard, setCurrentCard] = useState<PublishableArtwork | null>(null);
+  const [curated, setCurated] = useState<PublishableArtwork[]>([]);
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
   const [detailCard, setDetailCard] = useState<WallSlotPayload | null>(null);
   const [loadingCards, setLoadingCards] = useState(true);
@@ -407,6 +407,8 @@ export function CreateWizard({
     if (!currentCard) return;
     setCurated((prev) => {
       if (prev.length >= SLOT_COUNT) return prev;
+      const key = slotCompositeKey(currentCard);
+      if (prev.some((card) => slotCompositeKey(card) === key)) return prev;
       return [...prev, currentCard];
     });
     advanceCard();

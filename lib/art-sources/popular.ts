@@ -11,28 +11,21 @@ import { fetchNmaObject } from "@/lib/art-sources/nma";
 import { fetchRijksArtwork } from "@/lib/art-sources/rijks";
 import { fetchVamObject } from "@/lib/art-sources/vam";
 import { fetchWhitneyArtwork } from "@/lib/art-sources/whitney";
-import type { ArtSourceId, WallSlotPayload } from "@/lib/art-sources/types";
-import { isArtSourceId } from "@/lib/art-sources/types";
+import {
+  parseMuseumObjectKey,
+  slotCompositeKey,
+  type ArtSourceId,
+  type WallSlotPayload,
+} from "@/lib/art-sources/types";
 
+export { parseMuseumObjectKey as parsePopularCompositeObjectId };
 type UnderlyingSource = Exclude<ArtSourceId, "popular">;
-
-export function parsePopularCompositeObjectId(composite: string): {
-  source: UnderlyingSource;
-  objectId: string;
-} | null {
-  const i = composite.indexOf(":");
-  if (i <= 0) return null;
-  const source = composite.slice(0, i);
-  const objectId = composite.slice(i + 1);
-  if (!objectId || source === "popular" || !isArtSourceId(source)) return null;
-  return { source: source as UnderlyingSource, objectId };
-}
 
 /** Resolve composite `met:123` to the museum `WallSlotPayload` (not re-labeled as popular). */
 export async function fetchPopularCompositeUnderlying(
   compositeObjectId: string,
 ): Promise<WallSlotPayload | null> {
-  const parsed = parsePopularCompositeObjectId(compositeObjectId);
+  const parsed = parseMuseumObjectKey(compositeObjectId);
   if (!parsed) return null;
   return fetchUnderlyingSlot(parsed.source, parsed.objectId);
 }
@@ -73,12 +66,11 @@ async function fetchUnderlyingSlot(
 
 function wrapPopularSlot(
   inner: WallSlotPayload,
-  compositeObjectId: string,
 ): WallSlotPayload {
   return {
     ...inner,
     source: "popular",
-    objectId: compositeObjectId,
+    objectId: slotCompositeKey(inner),
   };
 }
 
@@ -93,7 +85,9 @@ export async function getRandomPopularSlots(
   if (count <= 0) return [];
   if ((await artPoolCount("popular")) <= 0) return [];
 
-  const exclude = new Set(excludeIds);
+  const exclude = new Set(
+    Array.from(excludeIds, (key) => key.startsWith("popular:") ? key : `popular:${key}`),
+  );
   const out: WallSlotPayload[] = [];
   let guard = 0;
 
@@ -108,7 +102,7 @@ export async function getRandomPopularSlots(
     if (composites.length === 0) break;
 
     for (const composite of composites) {
-      const parsed = parsePopularCompositeObjectId(composite);
+      const parsed = parseMuseumObjectKey(composite);
       if (!parsed) {
         exclude.add(`popular:${composite}`);
         continue;
@@ -118,9 +112,12 @@ export async function getRandomPopularSlots(
         exclude.add(`popular:${composite}`);
         continue;
       }
-      const slot = wrapPopularSlot(inner, composite);
+      const slot = wrapPopularSlot(inner);
+      const canonicalKey = `popular:${slot.objectId}`;
+      const alreadySeen = exclude.has(canonicalKey);
       exclude.add(`popular:${composite}`);
-      out.push(slot);
+      exclude.add(canonicalKey);
+      if (!alreadySeen) out.push(slot);
     }
   }
 
