@@ -12,23 +12,19 @@ import { PrismaClient } from "@prisma/client";
 const prisma = new PrismaClient();
 
 async function main() {
-  const n = await prisma.artPoolArchive.count();
-  if (n === 0) {
-    console.error("ArtPoolArchive is empty. Run npm run art-pool:archive-full first.");
-    process.exitCode = 1;
-    return;
-  }
-
-  console.log(`Restoring ${n.toLocaleString()} rows from ArtPoolArchive → ArtPoolEntry…`);
-
-  await prisma.$executeRawUnsafe(`TRUNCATE "ArtPoolEntry"`);
-
-  await prisma.$executeRaw`
-    INSERT INTO "ArtPoolEntry" ("id", "source", "objectId", "poolArtist", "createdAt")
-    SELECT "id", "source", "objectId", "poolArtist", "createdAt" FROM "ArtPoolArchive"
-  `;
-
-  const restored = await prisma.artPoolEntry.count();
+  const restored = await prisma.$transaction(async (tx) => {
+    // Acquire the archive lock first, matching the lock order of the archive command.
+    await tx.$executeRaw`LOCK TABLE "ArtPoolArchive" IN ACCESS SHARE MODE`;
+    await tx.$executeRaw`TRUNCATE TABLE "ArtPoolEntry"`;
+    const copied = await tx.$executeRaw`
+      INSERT INTO "ArtPoolEntry" ("id", "source", "objectId", "poolArtist", "metadata", "createdAt")
+      SELECT "id", "source", "objectId", "poolArtist", "metadata", "createdAt" FROM "ArtPoolArchive"
+    `;
+    if (copied === 0) {
+      throw new Error("ArtPoolArchive is empty. Run npm run art-pool:archive-full first.");
+    }
+    return copied;
+  }, { timeout: 120_000 });
   console.log(`ArtPoolEntry now has ${restored.toLocaleString()} rows.`);
 }
 

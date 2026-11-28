@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -154,7 +155,7 @@ function dimensionsFromRecord(rec: VamObjectResponse["record"]): string | undefi
 export async function fetchVamObject(
   objectId: string,
 ): Promise<WallSlotPayload | null> {
-  const res = await fetch(
+  const res = await fetchMuseum(
     `${VAM_BASE}/object/${encodeURIComponent(objectId)}`,
     { next: { revalidate: 3600 } },
   );
@@ -215,7 +216,7 @@ export async function collectVamObjectIdsForPool(): Promise<ArtPoolIngestRow[]> 
     params.set("images_exist", "1");
     params.set("page_size", String(POOL_PAGE_SIZE));
     params.set("page", String(page));
-    const res = await fetch(`${VAM_BASE}/objects/search?${params}`, {
+    const res = await fetchMuseum(`${VAM_BASE}/objects/search?${params}`, {
       cache: "no-store",
     });
     if (!res.ok) break;
@@ -254,7 +255,7 @@ export async function collectVamObjectIdsForPopularPool(
       params.set("images_exist", "1");
       params.set("page_size", String(POOL_PAGE_SIZE));
       params.set("page", String(page));
-      const res = await fetch(`${VAM_BASE}/objects/search?${params}`, {
+      const res = await fetchMuseum(`${VAM_BASE}/objects/search?${params}`, {
         cache: "no-store",
       });
       if (!res.ok) break;
@@ -289,7 +290,7 @@ async function vamSearchPageIds(
   params.set("images_exist", "1");
   params.set("page_size", "80");
   params.set("page", String(page));
-  const res = await fetch(`${VAM_BASE}/objects/search?${params}`, {
+  const res = await fetchMuseum(`${VAM_BASE}/objects/search?${params}`, {
     cache: "no-store",
   });
   if (!res.ok) return [];
@@ -304,7 +305,7 @@ async function vamUnfilteredPageIds(page: number): Promise<string[]> {
   params.set("images_exist", "1");
   params.set("page_size", "80");
   params.set("page", String(page));
-  const res = await fetch(`${VAM_BASE}/objects/search?${params}`, {
+  const res = await fetchMuseum(`${VAM_BASE}/objects/search?${params}`, {
     cache: "no-store",
   });
   if (!res.ok) return [];

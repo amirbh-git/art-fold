@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -82,7 +83,7 @@ export async function fetchHarvardObject(
 ): Promise<WallSlotPayload | null> {
   const key = harvardApiKey();
   if (!key) return null;
-  const res = await fetch(
+  const res = await fetchMuseum(
     `${HARVARD_BASE}/object/${encodeURIComponent(objectId)}?apikey=${encodeURIComponent(key)}`,
     { next: { revalidate: 3600 } },
   );
@@ -136,7 +137,7 @@ export async function collectHarvardObjectIdsForPool(
       params.set("hasimage", "1");
       params.set("size", "100");
       params.set("page", String(page));
-      const res = await fetch(`${HARVARD_BASE}/object?${params}`, {
+      const res = await fetchMuseum(`${HARVARD_BASE}/object?${params}`, {
         cache: "no-store",
       });
       if (!res.ok) break;
@@ -182,7 +183,7 @@ export async function collectHarvardObjectIdsForPopularPool(
       params.set("hasimage", "1");
       params.set("size", "100");
       params.set("page", String(page));
-      const res = await fetch(`${HARVARD_BASE}/object?${params}`, {
+      const res = await fetchMuseum(`${HARVARD_BASE}/object?${params}`, {
         cache: "no-store",
       });
       if (!res.ok) break;
@@ -215,7 +216,7 @@ async function harvardSearchIds(keyword: string): Promise<number[]> {
   params.set("hasimage", "1");
   params.set("size", "80");
   params.set("page", String(Math.floor(Math.random() * 120) + 1));
-  const res = await fetch(`${HARVARD_BASE}/object?${params}`, {
+  const res = await fetchMuseum(`${HARVARD_BASE}/object?${params}`, {
     cache: "no-store",
   });
   if (!res.ok) return [];

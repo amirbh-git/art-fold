@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -235,7 +236,7 @@ function formatCreditLine(o: NmaObject): string | undefined {
 }
 
 export async function fetchNmaObject(id: string): Promise<WallSlotPayload | null> {
-  const res = await fetch(`${NMA_OBJECT}/${encodeURIComponent(id)}`, {
+  const res = await fetchMuseum(`${NMA_OBJECT}/${encodeURIComponent(id)}`, {
     headers: nmaHeaders(),
     next: { revalidate: 3600 },
   });
@@ -276,7 +277,7 @@ export async function collectNmaObjectIdsForPool(
     probeParams.set("limit", "1");
     probeParams.set("offset", "0");
 
-    const probeRes = await fetch(`${NMA_OBJECT}?${probeParams}`, {
+    const probeRes = await fetchMuseum(`${NMA_OBJECT}?${probeParams}`, {
       headers: nmaHeaders(),
       cache: "no-store",
     });
@@ -294,7 +295,7 @@ export async function collectNmaObjectIdsForPool(
       params.set("limit", String(limit));
       params.set("offset", String(offset));
 
-      const res = await fetch(`${NMA_OBJECT}?${params}`, {
+      const res = await fetchMuseum(`${NMA_OBJECT}?${params}`, {
         headers: nmaHeaders(),
         cache: "no-store",
       });
@@ -342,7 +343,7 @@ export async function collectNmaObjectIdsForPopularPool(
     probeParams.set("limit", "1");
     probeParams.set("offset", "0");
 
-    const probeRes = await fetch(`${NMA_OBJECT}?${probeParams}`, {
+    const probeRes = await fetchMuseum(`${NMA_OBJECT}?${probeParams}`, {
       headers: nmaHeaders(),
       cache: "no-store",
     });
@@ -360,7 +361,7 @@ export async function collectNmaObjectIdsForPopularPool(
       params.set("limit", String(limit));
       params.set("offset", String(offset));
 
-      const res = await fetch(`${NMA_OBJECT}?${params}`, {
+      const res = await fetchMuseum(`${NMA_OBJECT}?${params}`, {
         headers: nmaHeaders(),
         cache: "no-store",
       });
@@ -396,7 +397,7 @@ async function nmaSearchIds(q: string): Promise<string[]> {
   const maxOff = Math.max(0, 5000 - 80);
   params.set("offset", String(Math.floor(Math.random() * (maxOff + 1))));
 
-  const res = await fetch(`${NMA_OBJECT}?${params}`, {
+  const res = await fetchMuseum(`${NMA_OBJECT}?${params}`, {
     headers: nmaHeaders(),
     cache: "no-store",
   });

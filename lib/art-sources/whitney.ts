@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import { pickMatchingPopularArtistName } from "@/lib/art-sources/popular-pool-match";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
@@ -61,7 +62,7 @@ function resourceObjectId(res: WhitneyArtworkResource): string | null {
 export async function fetchWhitneyArtwork(
   objectId: string,
 ): Promise<WallSlotPayload | null> {
-  const res = await fetch(
+  const res = await fetchMuseum(
     `${WHITNEY_BASE}/${encodeURIComponent(objectId)}`,
     { next: { revalidate: 3600 } },
   );
@@ -137,7 +138,7 @@ export async function collectWhitneyObjectIdsForPool(
 
   const firstParams = listParams();
   firstParams.set("page", "1");
-  const firstRes = await fetch(`${WHITNEY_BASE}?${firstParams}`, {
+  const firstRes = await fetchMuseum(`${WHITNEY_BASE}?${firstParams}`, {
     cache: "no-store",
   });
   if (!firstRes.ok) return [];
@@ -157,7 +158,7 @@ export async function collectWhitneyObjectIdsForPool(
     await sleep(50);
     const params = listParams();
     params.set("page", String(page));
-    const res = await fetch(`${WHITNEY_BASE}?${params}`, {
+    const res = await fetchMuseum(`${WHITNEY_BASE}?${params}`, {
       cache: "no-store",
     });
     if (!res.ok) break;
@@ -208,7 +209,7 @@ export async function collectWhitneyObjectIdsForPopularPool(
 
   const firstParams = listParams();
   firstParams.set("page", "1");
-  const firstRes = await fetch(`${WHITNEY_BASE}?${firstParams}`, {
+  const firstRes = await fetchMuseum(`${WHITNEY_BASE}?${firstParams}`, {
     cache: "no-store",
   });
   if (!firstRes.ok) return [];
@@ -224,7 +225,7 @@ export async function collectWhitneyObjectIdsForPopularPool(
     await sleep(50);
     const params = listParams();
     params.set("page", String(page));
-    const res = await fetch(`${WHITNEY_BASE}?${params}`, {
+    const res = await fetchMuseum(`${WHITNEY_BASE}?${params}`, {
       cache: "no-store",
     });
     if (!res.ok) break;
@@ -239,7 +240,7 @@ async function whitneySearchIdsByTitle(q: string): Promise<number[]> {
   const params = new URLSearchParams();
   params.set("q[title_cont]", q);
   params.set("page", String(Math.floor(Math.random() * 60) + 1));
-  const res = await fetch(`${WHITNEY_BASE}?${params}`, {
+  const res = await fetchMuseum(`${WHITNEY_BASE}?${params}`, {
     cache: "no-store",
   });
   if (!res.ok) return [];
@@ -255,7 +256,7 @@ async function whitneySearchIdsByTitle(q: string): Promise<number[]> {
 }
 
 async function whitneySearchIdsRandom(): Promise<number[]> {
-  const probe = await fetch(
+  const probe = await fetchMuseum(
     `${WHITNEY_BASE}?${new URLSearchParams({ page: "1", "q[s]": "random" })}`,
     { cache: "no-store" },
   );
@@ -267,7 +268,7 @@ async function whitneySearchIdsRandom(): Promise<number[]> {
   const params = new URLSearchParams();
   params.set("q[s]", "random");
   params.set("page", String(page));
-  const res = await fetch(`${WHITNEY_BASE}?${params}`, {
+  const res = await fetchMuseum(`${WHITNEY_BASE}?${params}`, {
     cache: "no-store",
   });
   if (!res.ok) return [];

@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import { pickMatchingPopularArtistName } from "@/lib/art-sources/popular-pool-match";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
@@ -62,7 +63,7 @@ async function mplusGraphql<T>(
   variables?: Record<string, unknown>,
   options?: { pool?: boolean },
 ): Promise<T | null> {
-  const res = await fetch(GRAPHQL_URL, {
+  const res = await fetchMuseum(GRAPHQL_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -129,7 +130,7 @@ export async function fetchMplusArtwork(
   const pageUrl = `${COLLECTION_OBJECT_BASE}/${encodeURIComponent(o.slug)}/`;
   let html: string;
   try {
-    const res = await fetch(pageUrl, {
+    const res = await fetchMuseum(pageUrl, {
       headers: { "User-Agent": "art-fold/1.0 (collection embed)" },
       next: { revalidate: 3600 },
     });

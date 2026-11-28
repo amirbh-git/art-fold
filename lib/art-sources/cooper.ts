@@ -1,4 +1,5 @@
 import { artPoolCount, pickRandomObjectIdsFromPool } from "@/lib/art-pool";
+import { fetchMuseum } from "./museum-fetch";
 import type { ArtPoolIngestRow } from "@/lib/art-sources/art-pool-ingest";
 import type { PopularPoolIngestRow } from "@/lib/art-sources/popular-pool-types";
 import { popularPoolSearchHitMatchesArtist } from "@/lib/art-sources/popular-pool-search-hit-match";
@@ -51,7 +52,7 @@ async function cooperGraphql<T>(
 ): Promise<{ data: T | null; extensions?: GqlResponse<T>["extensions"] }> {
   const maxAttempts = options?.pool ? 8 : 1;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const res = await fetch(GRAPHQL_URL, {
+    const res = await fetchMuseum(GRAPHQL_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(variables ? { query, variables } : { query }),
