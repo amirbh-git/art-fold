@@ -23,7 +23,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       slots: { orderBy: { position: "asc" } },
     },
   });
-  if (!exhibit || exhibit.slots.length !== SLOT_COUNT) {
+  if (!exhibit || exhibit.hiddenAt || exhibit.slots.length !== SLOT_COUNT) {
     return { title: "Exhibit not found", robots: { index: false, follow: false } };
   }
 
@@ -72,7 +72,7 @@ export default async function ExhibitPage({ params }: Props) {
     },
   });
 
-  if (!exhibit || exhibit.slots.length !== SLOT_COUNT) notFound();
+  if (!exhibit || exhibit.hiddenAt || exhibit.slots.length !== SLOT_COUNT) notFound();
 
   const slots = exhibit.slots.map(savedArtwork);
 

@@ -5,6 +5,7 @@ import { AboutContent } from "@/components/info-content/AboutContent";
 import { MuseumSourcesContent } from "@/components/info-content/MuseumSourcesContent";
 import { JsonLd } from "@/components/JsonLd";
 import { mapExhibitsToPreviews } from "@/lib/exhibit-preview-payload";
+import { listedExhibitWhere } from "@/lib/exhibit-listing";
 import { prisma } from "@/lib/prisma";
 import { SITE_NAME, SITE_TAGLINE, absoluteUrl } from "@/lib/site";
 import { webPageJsonLd } from "@/lib/schema-org";
@@ -37,7 +38,7 @@ export const metadata: Metadata = {
 
 export default async function Home() {
   const recentRaw = await prisma.exhibit.findMany({
-    where: { featureOnHomepage: true },
+    where: listedExhibitWhere,
     orderBy: { createdAt: "desc" },
     take: 3,
     include: { slots: { orderBy: { position: "asc" } } },

@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { readArtworkMetadata, slotCompositeKey } from "@/lib/art-sources/types";
 import { verifyArtworkReceipt } from "@/lib/art-sources/artwork-receipt";
 import { SLOT_COUNT } from "@/lib/wall-layout";
+import { containsLink, LINKS_NOT_ALLOWED_MESSAGE } from "@/lib/exhibit-text";
+import { enforceRateLimit, PUBLISH_RATE_LIMITS } from "@/lib/rate-limit";
 
 function saveErrorMessage(error: unknown): string {
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
@@ -26,6 +28,9 @@ const THEME_MAX = 280;
 const NAME_MAX = 120;
 
 export async function POST(req: Request) {
+  const limited = await enforceRateLimit(req, PUBLISH_RATE_LIMITS);
+  if (limited) return limited;
+
   let body: {
     theme?: unknown;
     exhibitTitle?: unknown;
@@ -69,6 +74,10 @@ export async function POST(req: Request) {
     );
   }
 
+  if ([rawTheme, rawExhibitTitle, rawCuratorName].some(containsLink)) {
+    return NextResponse.json({ error: LINKS_NOT_ALLOWED_MESSAGE }, { status: 400 });
+  }
+
   if (!Array.isArray(body.slots) || body.slots.length !== SLOT_COUNT) {
     return NextResponse.json(
       { error: `Exactly ${SLOT_COUNT} slots are required.` },
@@ -88,13 +97,21 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Choose six different artworks." }, { status: 400 });
     }
 
-    const count = await prisma.exhibit.count();
-    const exhibitTitle =
-      rawExhibitTitle || `Untitled Exhibit #${count + 1}`;
+    // Reserve the exhibit number first so a default title can use it. A sequence never hands
+    // out the same value twice, unlike count() + 1 under concurrent publishes.
+    let number: number | undefined;
+    if (!rawExhibitTitle) {
+      const [row] = await prisma.$queryRaw<Array<{ n: bigint }>>(
+        Prisma.sql`SELECT nextval(pg_get_serial_sequence('"Exhibit"', 'number')) AS n`,
+      );
+      number = Number(row!.n);
+    }
+    const exhibitTitle = rawExhibitTitle || `Untitled Exhibit #${number}`;
     const curatorName = rawCuratorName || "Anonymous";
 
     const exhibit = await prisma.exhibit.create({
       data: {
+        ...(number === undefined ? {} : { number }),
         theme: rawTheme,
         exhibitTitle,
         curatorName,

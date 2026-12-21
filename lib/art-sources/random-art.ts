@@ -12,12 +12,15 @@ import { getRandomWhitneySlots } from "./whitney";
 import { getRandomNmaSlots } from "./nma";
 import { getRandomCooperSlots } from "./cooper";
 import { getRandomPopularSlots } from "./popular";
+import { scheduleDeck } from "./deck-scheduler";
 import { withMuseumDeadline } from "./museum-fetch";
 import type { ArtSourceId, WallSlotPayload } from "./types";
 import { normalizeArtworkKey, slotCompositeKey, parseMuseumObjectKey } from "./types";
 import { sanitizeArtworkUrls } from "./artwork-urls";
 
 const MUSEUM_TIMEOUT_MS = 5_000;
+/** Return the cards that are ready after this long instead of waiting for the slowest museum. */
+const DECK_SOFT_DEADLINE_MS = 2_500;
 const DECK_TIMEOUT_MS = 10_000;
 
 /** Continue the same museum round-robin across requests (see `/api/exhibits/cards`). */
@@ -126,6 +129,9 @@ async function slotsFromSource(
  * permutation. When `session` is provided, that order (same rules) and `startIndex` continue
  * the cycle across requests.
  *
+ * Returns the cards that are ready after {@link DECK_SOFT_DEADLINE_MS}, so a batch can hold fewer
+ * than `count` cards when a museum is slow; callers top up with another request.
+ *
  * `excludeIds` entries must be composite keys: `source:objectId` (e.g. `artic:23119`, `met:45734`).
  */
 export async function getRandomArtSlots(
@@ -162,83 +168,38 @@ export async function getRandomArtSlots(
     return { slots: [], sourceOrder: order, nextStartIndex: 0 };
   }
 
-  const n = order.length;
-  const out: WallSlotPayload[] = [];
-  const unavailable = new Set<ArtSourceId>();
-  const deadline = performance.now() + DECK_TIMEOUT_MS;
-  let upstreamFailed = false;
-
-  async function loadCard(source: ArtSourceId, excluded: Set<string>) {
-    const timeoutMs = Math.min(MUSEUM_TIMEOUT_MS, deadline - performance.now());
-    if (unavailable.has(source) || timeoutMs <= 0) return null;
-
-    try {
-      const [card] = await withMuseumDeadline(timeoutMs, () =>
-        slotsFromSource(source, excluded, 1),
+  const { slots, nextStartIndex, upstreamFailed } = await scheduleDeck({
+    order,
+    startIndex,
+    count,
+    exclude,
+    museumTimeoutMs: MUSEUM_TIMEOUT_MS,
+    softDeadlineMs: DECK_SOFT_DEADLINE_MS,
+    hardDeadlineMs: DECK_TIMEOUT_MS,
+    load: async (source, excluded, timeoutMs, signal) => {
+      const [card] = await withMuseumDeadline(
+        timeoutMs,
+        () => slotsFromSource(source, excluded, 1),
+        signal,
       );
-      if (card && !excluded.has(slotCompositeKey(card))) {
-        const artwork = sanitizeArtworkUrls(card);
-        if (artwork.imageUrl && artwork.objectId.length <= 512 && parseMuseumObjectKey(slotCompositeKey(artwork))) {
-          return artwork;
-        }
-      }
-    } catch {
+      if (!card) return null;
+      const artwork = sanitizeArtworkUrls(card);
+      return artwork.imageUrl &&
+        artwork.objectId.length <= 512 &&
+        parseMuseumObjectKey(slotCompositeKey(artwork))
+        ? artwork
+        : null;
+    },
+    onUpstreamError: (source, error) => {
       // Other collections can still fill the deck when an upstream request fails.
-      upstreamFailed = true;
-      console.warn(`Artwork request failed for museum source ${source}.`);
-    }
-    unavailable.add(source);
-    return null;
-  }
+      const reason = error instanceof DOMException && error.name === "TimeoutError" ? "timed out" : "failed";
+      console.warn(`Artwork request ${reason} for museum source ${source}.`);
+    },
+  });
 
-  /**
-   * Process in chunks of at most `n` slots. Within a chunk, each museum appears at most once
-   * (consecutive indices mod n), so primary fetches can run in parallel with the same `exclude`
-   * snapshot. Fallbacks run sequentially so `exclude` stays consistent.
-   */
-  let idx = 0;
-  while (idx < count && unavailable.size < n && performance.now() < deadline) {
-    const chunkLen = Math.min(n, count - idx);
-    const chunkIndices = Array.from({ length: chunkLen }, (_, j) => idx + j);
-
-    const primaryResults = await Promise.all(
-      chunkIndices.map((i) =>
-        loadCard(order[(startIndex + i) % n]!, exclude),
-      ),
-    );
-    const fallbackExclude = new Set(exclude);
-    for (const card of primaryResults) {
-      if (card) fallbackExclude.add(slotCompositeKey(card));
-    }
-
-    for (let j = 0; j < chunkLen; j++) {
-      const i = idx + j;
-      let card: WallSlotPayload | null = primaryResults[j] ?? null;
-      if (card && exclude.has(slotCompositeKey(card))) {
-        // The parallel popular and museum picks can refer to the same artwork.
-        card = await loadCard(order[(startIndex + i) % n]!, fallbackExclude);
-      }
-      for (let offset = 1; !card && offset < n; offset++) {
-        card = await loadCard(order[(startIndex + i + offset) % n]!, fallbackExclude);
-      }
-      if (!card) continue;
-
-      const key = slotCompositeKey(card);
-      exclude.add(key);
-      fallbackExclude.add(key);
-      out.push(card);
-    }
-
-    idx += chunkLen;
-  }
-
-  if (out.length === 0 && upstreamFailed) {
+  if (upstreamFailed) {
     throw new Error("No museum source returned artwork.");
   }
 
-  return {
-    slots: out,
-    sourceOrder: order,
-    nextStartIndex: (startIndex + out.length) % n,
-  };
+  return { slots, sourceOrder: order, nextStartIndex };
 }

@@ -178,6 +178,8 @@ export function CreateWizard({
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
   const [detailCard, setDetailCard] = useState<WallSlotPayload | null>(null);
   const [loadingCards, setLoadingCards] = useState(true);
+  /** A background top-up of the buffer is in flight. */
+  const [refilling, setRefilling] = useState(false);
   const [exhibitTitleInput, setExhibitTitleInput] = useState("");
   const [themeDescription, setThemeDescription] = useState("");
   const [curatorNameInput, setCuratorNameInput] = useState("");
@@ -217,6 +219,7 @@ export function CreateWizard({
     if (fetchingRef.current) return;
     if (bufferRef.current.length >= BUFFER_CAP) return;
     fetchingRef.current = true;
+    setRefilling(true);
     try {
       const result = await fetchCards(
         REFILL_BATCH,
@@ -243,6 +246,7 @@ export function CreateWizard({
       }
     } finally {
       fetchingRef.current = false;
+      setRefilling(false);
     }
   }, []);
 
@@ -442,6 +446,16 @@ export function CreateWizard({
     setBuffer(rest);
   }, [step, loadingCards, currentCard, buffer]);
 
+  /**
+   * Batches can come back short when a museum is slow, so keep topping up while the buffer is
+   * low. Stops after a request that adds nothing (the buffer length is unchanged).
+   */
+  useEffect(() => {
+    if (step !== "swipe" || loadingCards || cardsFetchError) return;
+    if (buffer.length >= BUFFER_LOW) return;
+    void refillBuffer();
+  }, [step, loadingCards, cardsFetchError, buffer.length, refillBuffer]);
+
   /** Keep queued card images in the browser cache so the next swap does not flash. */
   useEffect(() => {
     if (step !== "swipe") return;
@@ -611,7 +625,7 @@ export function CreateWizard({
               </div>
             )}
             <div className="relative shrink-0">
-              {loadingCards && !currentCard && (
+              {(loadingCards || refilling) && !currentCard && (
                 <div
                   className={`flex items-center justify-center ${ART_CARD_TOTAL_HEIGHT_CLASS}`}
                 >
@@ -622,7 +636,7 @@ export function CreateWizard({
                 </div>
               )}
 
-              {!loadingCards && !currentCard && !isFull && (
+              {!loadingCards && !refilling && !currentCard && !isFull && (
                 <div
                   className={`flex flex-col items-center justify-center gap-2 px-2 text-center ${ART_CARD_TOTAL_HEIGHT_CLASS}`}
                 >

@@ -6,7 +6,7 @@
  * without any runtime DB calls (the previous dynamic `app/sitemap.ts`
  * intermittently 500'd on Neon cold starts; see commit b5af243).
  *
- * Filter for listed exhibits MUST stay in sync with `app/exhibits/page.tsx`
+ * Listed exhibits use the shared `listedExhibitWhere` filter (lib/exhibit-listing.ts),
  * so the sitemap matches what users can actually browse.
  *
  * Outside production, if the DB is unreachable, log a warning so the
@@ -23,7 +23,7 @@ loadEnv({ path: ".env.local" });
 import { PrismaClient } from "@prisma/client";
 
 import { DEFAULT_SITE_ORIGIN } from "@/lib/site";
-import { SLOT_COUNT } from "@/lib/wall-layout";
+import { listedExhibitWhere } from "@/lib/exhibit-listing";
 
 const ORIGIN = DEFAULT_SITE_ORIGIN;
 const OUT_PATH = resolvePath(process.cwd(), "public", "sitemap.xml");
@@ -72,10 +72,7 @@ async function main(): Promise<void> {
   let exhibits: Array<{ id: string; createdAt: Date }> = [];
   try {
     exhibits = await prisma.exhibit.findMany({
-      where: {
-        featureOnHomepage: true,
-        slots: { some: { position: SLOT_COUNT } },
-      },
+      where: listedExhibitWhere,
       select: { id: true, createdAt: true },
       orderBy: { createdAt: "desc" },
     });
