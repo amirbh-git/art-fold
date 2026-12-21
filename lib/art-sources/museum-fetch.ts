@@ -2,24 +2,39 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 const museumRequestSignal = new AsyncLocalStorage<AbortSignal>();
 
+/**
+ * Runs `load` with every `fetchMuseum` call inside it bound to an abort signal that fires after
+ * `timeoutMs`, or as soon as `parentSignal` aborts (e.g. a deck request that already has enough cards).
+ */
 export async function withMuseumDeadline<T>(
   timeoutMs: number,
   load: () => Promise<T>,
+  parentSignal?: AbortSignal,
 ): Promise<T> {
+  parentSignal?.throwIfAborted();
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onParentAbort: (() => void) | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       const error = new DOMException("Museum request timed out", "TimeoutError");
       controller.abort(error);
       reject(error);
     }, timeoutMs);
+    if (parentSignal) {
+      onParentAbort = () => {
+        controller.abort(parentSignal.reason);
+        reject(parentSignal.reason);
+      };
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
   });
 
   try {
     return await Promise.race([museumRequestSignal.run(controller.signal, load), deadline]);
   } finally {
     clearTimeout(timer);
+    if (onParentAbort) parentSignal?.removeEventListener("abort", onParentAbort);
     controller.abort();
   }
 }

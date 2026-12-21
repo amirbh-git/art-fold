@@ -87,6 +87,20 @@ Set `DATABASE_URL` in `.env` to match [`.env.example`](.env.example) (local `pos
 
 The random deck and exhibits use `ArtPoolEntry` rows filled from museum APIs. npm scripts are prefixed with `art-pool:`; entry point is typically `npm run art-pool:build`. See [scripts/README.md](scripts/README.md) and [.env.example](.env.example).
 
+## Moderation and abuse limits
+
+Exhibit names, descriptions and curator names are public, so publishing rejects text containing links (`lib/exhibit-text.ts`). To review and take down exhibits against the production database:
+
+```bash
+npm run exhibits:recent                # newest 20 exhibits with their text (--limit N for more)
+npm run exhibit:hide -- <id or /e/ URL>
+npm run exhibit:unhide -- <id or /e/ URL>
+```
+
+Hiding removes an exhibit from the home page and All Exhibits immediately and makes its URL return 404; the static sitemap drops it on the next deploy. Nothing is deleted.
+
+The card deck and publishing are rate-limited per client address (`lib/rate-limit.ts`; counters in the `RateLimitBucket` table, addresses stored only as keyed hashes): 200 deck requests a minute and 6,000 an hour, 40 publishes per 10 minutes and 150 a day. These are sized for a whole classroom sharing one address. Over the limit the API answers 429 with `Retry-After`. If the counter query fails, or a request carries no client address, it is allowed rather than blocked.
+
 ## Architecture (high level)
 
 ```mermaid

@@ -6,6 +6,7 @@ import {
 } from "@/lib/art-sources/random-art";
 import type { ArtSourceId } from "@/lib/art-sources/types";
 import { isArtSourceId } from "@/lib/art-sources/types";
+import { CARD_RATE_LIMITS, enforceRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,9 @@ function parseDeckSession(
 }
 
 export async function GET(req: Request) {
+  const limited = await enforceRateLimit(req, CARD_RATE_LIMITS);
+  if (limited) return limited;
+
   const { searchParams } = new URL(req.url);
   const count = Math.min(
     Math.max(Math.floor(Number(searchParams.get("count")) || 6), 1),

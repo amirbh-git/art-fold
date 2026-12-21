@@ -58,23 +58,67 @@ function mplusAuthHeaders(): Record<string, string> {
   return { Authorization: `bearer ${token}` };
 }
 
+/**
+ * Circuit breaker for the live deck. When the GraphQL API is failing (server errors, rate
+ * limiting, unreachable), stop calling it for a while: otherwise every deck request spends its
+ * whole museum timeout retrying one artwork after another. Pool-building scripts bypass it.
+ */
+const OUTAGE_BACKOFF_MS = 60_000;
+let apiUnavailableUntil = 0;
+
+export class MplusUnavailableError extends Error {
+  constructor() {
+    super("M+ collection API is unavailable; skipping M+ for now.");
+    this.name = "MplusUnavailableError";
+  }
+}
+
+export function isMplusApiUnavailable(now = Date.now()): boolean {
+  return now < apiUnavailableUntil;
+}
+
+/** For tests. */
+export function resetMplusApiBreaker(): void {
+  apiUnavailableUntil = 0;
+}
+
+function markMplusApiUnavailable(): void {
+  apiUnavailableUntil = Date.now() + OUTAGE_BACKOFF_MS;
+}
+
+/** Our own deadline or a cancelled deck request, not a problem with the API. */
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
 async function mplusGraphql<T>(
   query: string,
   variables?: Record<string, unknown>,
   options?: { pool?: boolean },
 ): Promise<T | null> {
-  const res = await fetchMuseum(GRAPHQL_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...mplusAuthHeaders(),
-    },
-    body: JSON.stringify(variables ? { query, variables } : { query }),
-    ...(options?.pool
-      ? { cache: "no-store" as const }
-      : { next: { revalidate: 3600 } }),
-  });
-  if (!res.ok) return null;
+  const live = !options?.pool;
+  if (live && isMplusApiUnavailable()) return null;
+  let res: Response;
+  try {
+    res = await fetchMuseum(GRAPHQL_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...mplusAuthHeaders(),
+      },
+      body: JSON.stringify(variables ? { query, variables } : { query }),
+      ...(options?.pool
+        ? { cache: "no-store" as const }
+        : { next: { revalidate: 3600 } }),
+    });
+  } catch (error) {
+    if (live && !isAbort(error)) markMplusApiUnavailable();
+    throw error;
+  }
+  if (!res.ok) {
+    if (live && (res.status >= 500 || res.status === 429)) markMplusApiUnavailable();
+    return null;
+  }
   const json = (await res.json()) as GqlResponse<T>;
   if (json.errors?.length) return null;
   return json.data ?? null;
@@ -377,6 +421,7 @@ export async function collectMplusObjectIdsForPopularPool(
 async function pickRandomMplusId(exclude: Set<string>): Promise<string | null> {
   const maxPage = 176;
   for (let attempt = 0; attempt < 24; attempt++) {
+    if (isMplusApiUnavailable()) return null;
     const page = Math.floor(Math.random() * maxPage) + 1;
     const q = `query R($page: Int!) {
       objects(page: $page, per_page: 80, publicAccess: true, shuffle: true) {
@@ -410,10 +455,16 @@ export async function getRandomMplusSlots(
   const exclude = new Set(excludeIds);
   const out: WallSlotPayload[] = [];
   let guard = 0;
+  if (isMplusApiUnavailable()) throw new MplusUnavailableError();
   const usePool = (await artPoolCount("mplus")) > 0;
 
   while (out.length < count && guard < count * 120) {
     guard++;
+    // A failed request trips the breaker; give up now rather than retry the rest of the loop.
+    if (isMplusApiUnavailable()) {
+      if (out.length > 0) break;
+      throw new MplusUnavailableError();
+    }
     const need = count - out.length;
 
     if (usePool) {
@@ -435,7 +486,10 @@ export async function getRandomMplusSlots(
     }
 
     const id = await pickRandomMplusId(exclude);
-    if (!id) break;
+    if (!id) {
+      if (out.length === 0 && isMplusApiUnavailable()) throw new MplusUnavailableError();
+      break;
+    }
     const slot = await fetchMplusArtwork(id);
     if (!slot) {
       exclude.add(`mplus:${id}`);

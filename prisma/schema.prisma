@@ -17,6 +17,10 @@ model Exhibit {
   curatorName  String        @default("")
   /** When true, show on home (recent strip), All exhibits, and sitemap; when false, only the share URL works. */
   featureOnHomepage Boolean  @default(true)
+  /** Sequential exhibit number; names untitled exhibits ("Untitled Exhibit #n") without races. */
+  number       Int           @unique @default(autoincrement())
+  /** Set by moderation (`npm run exhibit:hide`): hidden exhibits are unlisted and their URL returns 404. */
+  hiddenAt     DateTime?
   createdAt    DateTime      @default(now())
   slots        ExhibitSlot[]
 }
@@ -68,4 +72,14 @@ model ArtPoolArchive {
   @@unique([source, objectId])
   @@index([source])
   @@index([poolArtist])
+}
+
+/** Fixed-window request counters per client and rule (see lib/rate-limit.ts). */
+model RateLimitBucket {
+  /** `<rule>:<keyed hash of the client address>`; the raw address is never stored. */
+  key         String   @id
+  windowStart DateTime
+  hits        Int
+
+  @@index([windowStart])
 }

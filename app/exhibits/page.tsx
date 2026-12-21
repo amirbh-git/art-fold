@@ -7,7 +7,7 @@ import { MuseumSourcesContent } from "@/components/info-content/MuseumSourcesCon
 import { mapExhibitsToPreviews } from "@/lib/exhibit-preview-payload";
 import { prisma } from "@/lib/prisma";
 import { SITE_NAME, absoluteUrl } from "@/lib/site";
-import { SLOT_COUNT } from "@/lib/wall-layout";
+import { listedExhibitWhere } from "@/lib/exhibit-listing";
 
 const PAGE_TITLE = `All Exhibits — ${SITE_NAME}`;
 const PAGE_DESC = "Browse curated exhibits listed on Art Fold.";
@@ -16,13 +16,8 @@ const canonical = absoluteUrl("/exhibits");
 
 const PER_PAGE = 12;
 
-/** Full wall and opted in to site listings (home + All Exhibits); URL-only if unchecked at publish. */
-const whereListed = {
-  featureOnHomepage: true,
-  slots: {
-    some: { position: SLOT_COUNT },
-  },
-} as const;
+/** Full wall, opted in to site listings at publish, and not hidden by moderation. */
+const whereListed = listedExhibitWhere;
 
 export const dynamic = "force-dynamic";
 

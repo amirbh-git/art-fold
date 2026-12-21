@@ -53,6 +53,9 @@
     "art-pool:popular-counts": "tsx scripts/count-popular-pool-by-artist.ts --source popular",
     "art-pool:artist-counts": "tsx scripts/count-popular-pool-by-artist.ts",
     "build:vercel": "if [ \"$VERCEL_ENV\" = production ]; then prisma migrate deploy || exit $?; fi; npm run build",
+    "exhibits:recent": "tsx scripts/exhibit-moderate.ts recent",
+    "exhibit:hide": "tsx scripts/exhibit-moderate.ts hide",
+    "exhibit:unhide": "tsx scripts/exhibit-moderate.ts unhide",
     "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
