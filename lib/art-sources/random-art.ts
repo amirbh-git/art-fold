@@ -19,7 +19,12 @@ import { normalizeArtworkKey, slotCompositeKey, parseMuseumObjectKey } from "./t
 import { sanitizeArtworkUrls } from "./artwork-urls";
 
 const MUSEUM_TIMEOUT_MS = 5_000;
-/** Return the cards that are ready after this long instead of waiting for the slowest museum. */
+/**
+ * A visitor waits on the opening batch, so return the cards that are ready after this long
+ * instead of waiting for the slowest museum. Later batches refill the buffer in the background
+ * and wait the full museum timeout, so a museum that is slow but working (M+ in Hong Kong takes
+ * about 3s from the US) still gets its turn.
+ */
 const DECK_SOFT_DEADLINE_MS = 2_500;
 const DECK_TIMEOUT_MS = 10_000;
 
@@ -129,8 +134,8 @@ async function slotsFromSource(
  * permutation. When `session` is provided, that order (same rules) and `startIndex` continue
  * the cycle across requests.
  *
- * Returns the cards that are ready after {@link DECK_SOFT_DEADLINE_MS}, so a batch can hold fewer
- * than `count` cards when a museum is slow; callers top up with another request.
+ * A fresh deck returns the cards that are ready after {@link DECK_SOFT_DEADLINE_MS}, so its first
+ * batch can hold fewer than `count` cards when a museum is slow; callers top up with another request.
  *
  * `excludeIds` entries must be composite keys: `source:objectId` (e.g. `artic:23119`, `met:45734`).
  */
@@ -148,6 +153,7 @@ export async function getRandomArtSlots(
 
   let order: ArtSourceId[];
   let startIndex: number;
+  let continuing = false;
 
   if (
     session?.sourceOrder &&
@@ -155,6 +161,7 @@ export async function getRandomArtSlots(
     isValidDeckSessionOrder(session.sourceOrder, allowed)
   ) {
     order = session.sourceOrder;
+    continuing = true;
     startIndex =
       Number.isFinite(session.startIndex) && session.startIndex >= 0
         ? Math.floor(session.startIndex)
@@ -174,7 +181,7 @@ export async function getRandomArtSlots(
     count,
     exclude,
     museumTimeoutMs: MUSEUM_TIMEOUT_MS,
-    softDeadlineMs: DECK_SOFT_DEADLINE_MS,
+    softDeadlineMs: continuing ? MUSEUM_TIMEOUT_MS : DECK_SOFT_DEADLINE_MS,
     hardDeadlineMs: DECK_TIMEOUT_MS,
     load: async (source, excluded, timeoutMs, signal) => {
       const [card] = await withMuseumDeadline(
