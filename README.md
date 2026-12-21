@@ -99,7 +99,7 @@ npm run exhibit:unhide -- <id or /e/ URL>
 
 Hiding removes an exhibit from the home page and All Exhibits immediately and makes its URL return 404; the static sitemap drops it on the next deploy. Nothing is deleted.
 
-The card deck and publishing are rate-limited per client address (`lib/rate-limit.ts`; counters in the `RateLimitBucket` table, addresses stored only as keyed hashes): 40 deck requests a minute and 600 an hour, 5 publishes per 10 minutes and 20 a day. Over the limit the API answers 429 with `Retry-After`. If the counter query fails, requests are allowed rather than blocked.
+The card deck and publishing are rate-limited per client address (`lib/rate-limit.ts`; counters in the `RateLimitBucket` table, addresses stored only as keyed hashes): 200 deck requests a minute and 6,000 an hour, 40 publishes per 10 minutes and 150 a day. These are sized for a whole classroom sharing one address. Over the limit the API answers 429 with `Retry-After`. If the counter query fails, or a request carries no client address, it is allowed rather than blocked.
 
 ## Architecture (high level)
 

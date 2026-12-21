@@ -7,26 +7,30 @@ import { prisma } from "@/lib/prisma";
 export type RateLimitRule = { name: string; limit: number; windowSeconds: number };
 
 /**
- * Swiping refills the deck about once every eight cards, so a fast swiper makes well under ten
- * requests a minute. The limits leave room for shared addresses (schools, offices) while
- * stopping a script from using the site to hammer the museum APIs.
+ * Limits are per public address, and a classroom or office shares one. Swiping refills the deck
+ * about once every eight cards, so even a fast swiper makes ten or so requests a minute; these
+ * limits fit a full class swiping and publishing at once while still stopping a script from
+ * using the site to hammer the museum APIs or flood the exhibit listings.
  */
 export const CARD_RATE_LIMITS: RateLimitRule[] = [
-  { name: "cards:minute", limit: 40, windowSeconds: 60 },
-  { name: "cards:hour", limit: 600, windowSeconds: 60 * 60 },
+  { name: "cards:minute", limit: 200, windowSeconds: 60 },
+  { name: "cards:hour", limit: 6000, windowSeconds: 60 * 60 },
 ];
 
 export const PUBLISH_RATE_LIMITS: RateLimitRule[] = [
-  { name: "publish:10min", limit: 5, windowSeconds: 10 * 60 },
-  { name: "publish:day", limit: 20, windowSeconds: 24 * 60 * 60 },
+  { name: "publish:10min", limit: 40, windowSeconds: 10 * 60 },
+  { name: "publish:day", limit: 150, windowSeconds: 24 * 60 * 60 },
 ];
 
-/** Vercel sets `x-real-ip` and overwrites `x-forwarded-for`, so clients cannot spoof them there. */
-export function clientAddress(req: Request): string {
+/**
+ * Vercel sets `x-real-ip` and overwrites `x-forwarded-for`, so clients cannot spoof them there.
+ * `null` when neither header is present (e.g. no proxy in front of the app).
+ */
+export function clientAddress(req: Request): string | null {
   return (
     req.headers.get("x-real-ip")?.trim() ||
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    "unknown"
+    null
   );
 }
 
@@ -74,7 +78,11 @@ export async function enforceRateLimit(
   req: Request,
   rules: RateLimitRule[],
 ): Promise<NextResponse | null> {
-  const client = clientKey(clientAddress(req));
+  const address = clientAddress(req);
+  // Without an address every visitor would share one bucket, turning a per-client limit into a
+  // site-wide one. Skip limiting instead.
+  if (!address) return null;
+  const client = clientKey(address);
   const now = Date.now();
   try {
     const counts = await Promise.all(
